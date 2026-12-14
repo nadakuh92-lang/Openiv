@@ -20,16 +20,66 @@ import javax.xml.transform.stream.StreamResult
 import javax.xml.xpath.XPathConstants
 import javax.xml.xpath.XPathFactory
 
+enum class OivOpCategory(
+    val shortLabel: String,
+    val title: String,
+    val subtitle: String
+) {
+    RISKY_PC(
+        shortLabel = "Risiko PC",
+        title = "Risiko Tinggi Android (.ymt, .bik, .rel, PC UI)",
+        subtitle = "Sering memicu force close saat loading di GTA Android"
+    ),
+    TEXTURES_UI(
+        shortLabel = "Tekstur & UI",
+        title = "Tekstur, Loading & UI (.ytd, .gfx, Scaleform)",
+        subtitle = "Matikan sementara jika crash atau tekstur glitch saat loading"
+    ),
+    CONFIG_XML(
+        shortLabel = "Data & XML",
+        title = "Data & Konfigurasi (.meta, .dat, .xml, .gxt2)",
+        subtitle = "File teks/XML gameplay & dlclist (umumnya aman)"
+    ),
+    MODELS_WORLD(
+        shortLabel = "Model & RPF",
+        title = "Model 3D, Efek & Sub-RPF (.ydr, .yft, .ytyp, .ypt)",
+        subtitle = "Objek peta, vegetasi, efek partikel, dan arsip sub-RPF"
+    ),
+    AUDIO(
+        shortLabel = "Audio",
+        title = "Audio & SFX (.awc)",
+        subtitle = "Bank suara senjata, ledakan, dan efek"
+    )
+}
+
+data class OivSubOp(
+    val index: Int,
+    val tag: String,
+    val path: String,
+    val source: String?,
+    val detail: String,
+    val category: OivOpCategory,
+    val isAndroidRisky: Boolean,
+    val nestedPreviewPaths: List<String>,
+    val element: Element
+)
+
 data class OivAddModFile(
     val source: String,
-    val destination: String
+    val destination: String,
+    val category: OivOpCategory = OivOpCategory.MODELS_WORLD,
+    val isAndroidRisky: Boolean = false
 )
 
 data class OivArchiveTask(
     val path: String,
     val operationCount: Int,
+    val subOps: List<OivSubOp>,
     val element: Element
-)
+) {
+    val isUnusedPcArchive: Boolean
+        get() = path.replace('\\', '/').trim().lowercase().endsWith("update2.rpf")
+}
 
 data class OivPackage(
     val name: String,
@@ -44,6 +94,7 @@ data class OivPackage(
 object OivInstaller {
 
     private val ALIASES = listOf(Regex("^x64", RegexOption.IGNORE_CASE) to "android")
+    private val OP_TAGS = setOf("add", "delete", "xml", "text", "archive")
 
     private fun aliasNames(name: String): List<String> {
         val out = mutableListOf(name)
@@ -79,6 +130,75 @@ object OivInstaller {
             if (t == "xml" || t == "text" || t == "delete") return false
         }
         return true
+    }
+
+    private fun collectNestedPreviewPaths(el: Element, out: MutableList<String>, limit: Int = 60) {
+        val kids = el.childNodes
+        for (i in 0 until kids.length) {
+            if (out.size >= limit) return
+            val c = kids.item(i) as? Element ?: continue
+            when (c.tagName.lowercase()) {
+                "add" -> {
+                    val dst = c.textContent.trim().replace('\\', '/').trimStart('/')
+                    if (dst.isNotEmpty()) out += dst
+                }
+                "xml", "text" -> {
+                    val p = c.getAttribute("path").trim().replace('\\', '/').trimStart('/')
+                    if (p.isNotEmpty()) out += p
+                }
+                "delete" -> {
+                    val p = c.textContent.trim().replace('\\', '/').trimStart('/')
+                    if (p.isNotEmpty()) out += p
+                }
+                "archive" -> {
+                    val p = c.getAttribute("path").trim().replace('\\', '/').trimStart('/')
+                    if (p.isNotEmpty()) out += p
+                    collectNestedPreviewPaths(c, out, limit)
+                }
+            }
+        }
+    }
+
+    private fun classifyPath(
+        path: String,
+        tag: String,
+        nestedPaths: List<String> = emptyList()
+    ): Pair<OivOpCategory, Boolean> {
+        val lo = path.replace('\\', '/').trim().lowercase()
+        val riskySelf = isAndroidRiskyPath(lo)
+        val riskyNested = tag == "archive" && nestedPaths.isNotEmpty() && nestedPaths.all { isAndroidRiskyPath(it) }
+        if (riskySelf || riskyNested) {
+            return OivOpCategory.RISKY_PC to true
+        }
+        if (tag == "xml" || tag == "text" ||
+            lo.endsWith(".meta") || lo.endsWith(".dat") || lo.endsWith(".xml") ||
+            lo.endsWith(".gxt2") || lo.endsWith(".ini") || lo.endsWith(".cfg")
+        ) {
+            return OivOpCategory.CONFIG_XML to false
+        }
+        if (lo.endsWith(".awc") || lo.contains("audio/sfx") ||
+            (tag == "archive" && nestedPaths.isNotEmpty() && nestedPaths.all { it.lowercase().endsWith(".awc") })
+        ) {
+            return OivOpCategory.AUDIO to false
+        }
+        val nestedAllConfig = tag == "archive" && nestedPaths.isNotEmpty() && nestedPaths.all { np ->
+            val nlo = np.lowercase()
+            nlo.endsWith(".meta") || nlo.endsWith(".dat") || nlo.endsWith(".xml") || nlo.endsWith(".gxt2")
+        }
+        if (nestedAllConfig) {
+            return OivOpCategory.CONFIG_XML to false
+        }
+        val nestedMostlyTextures = tag == "archive" && nestedPaths.isNotEmpty() && nestedPaths.all { np ->
+            val nlo = np.lowercase()
+            nlo.endsWith(".ytd") || nlo.endsWith(".gfx")
+        }
+        if (lo.endsWith(".ytd") || lo.endsWith(".gfx") ||
+            lo.contains("scaleform") || lo.contains("script_txds") ||
+            nestedMostlyTextures
+        ) {
+            return OivOpCategory.TEXTURES_UI to false
+        }
+        return OivOpCategory.MODELS_WORLD to false
     }
 
     /**
@@ -134,7 +254,8 @@ object OivInstaller {
                                 ?: el.textContent.trim()
                             val dst = el.textContent.trim().replace('\\', '/').trimStart('/')
                             if (dst.isNotEmpty()) {
-                                adds += OivAddModFile(src, dst)
+                                val (cat, risky) = classifyPath(dst, "add")
+                                adds += OivAddModFile(src, dst, cat, risky)
                             }
                         }
                         "archive" -> {
@@ -143,7 +264,102 @@ object OivInstaller {
                             for (opTag in listOf("add", "delete", "xml", "text", "archive")) {
                                 ops += el.getElementsByTagName(opTag).length
                             }
-                            tasks += OivArchiveTask(path, ops, el)
+                            val subOps = mutableListOf<OivSubOp>()
+                            var subIdx = 0
+                            val taskChildren = el.childNodes
+                            for (k in 0 until taskChildren.length) {
+                                val child = taskChildren.item(k) as? Element ?: continue
+                                val tag = child.tagName.lowercase()
+                                if (tag !in OP_TAGS) continue
+                                val opIndex = subIdx++
+                                val subOp = when (tag) {
+                                    "add" -> {
+                                        val src = child.getAttribute("source").trim().takeIf { it.isNotBlank() }
+                                            ?: child.textContent.trim()
+                                        val dst = child.textContent.trim().replace('\\', '/').trimStart('/')
+                                        val (cat, risky) = classifyPath(dst, "add")
+                                        OivSubOp(
+                                            index = opIndex,
+                                            tag = tag,
+                                            path = dst,
+                                            source = src,
+                                            detail = if (src.equals(dst, ignoreCase = true)) "Salin file" else "Sumber: $src",
+                                            category = cat,
+                                            isAndroidRisky = risky,
+                                            nestedPreviewPaths = emptyList(),
+                                            element = child
+                                        )
+                                    }
+                                    "archive" -> {
+                                        val nestedPath = child.getAttribute("path").trim().replace('\\', '/').ifBlank { "nested.rpf" }
+                                        val nestedPreview = mutableListOf<String>()
+                                        collectNestedPreviewPaths(child, nestedPreview)
+                                        var nestedOps = 0
+                                        for (opTag in OP_TAGS) {
+                                            nestedOps += child.getElementsByTagName(opTag).length
+                                        }
+                                        val (cat, risky) = classifyPath(nestedPath, "archive", nestedPreview)
+                                        OivSubOp(
+                                            index = opIndex,
+                                            tag = tag,
+                                            path = nestedPath,
+                                            source = null,
+                                            detail = "RPF bersarang ($nestedOps item)",
+                                            category = cat,
+                                            isAndroidRisky = risky,
+                                            nestedPreviewPaths = nestedPreview,
+                                            element = child
+                                        )
+                                    }
+                                    "xml" -> {
+                                        val xmlPath = child.getAttribute("path").trim().replace('\\', '/')
+                                        val (cat, risky) = classifyPath(xmlPath, "xml")
+                                        OivSubOp(
+                                            index = opIndex,
+                                            tag = tag,
+                                            path = xmlPath,
+                                            source = null,
+                                            detail = "Patch XML",
+                                            category = cat,
+                                            isAndroidRisky = risky,
+                                            nestedPreviewPaths = emptyList(),
+                                            element = child
+                                        )
+                                    }
+                                    "text" -> {
+                                        val txtPath = child.getAttribute("path").trim().replace('\\', '/')
+                                        val (cat, risky) = classifyPath(txtPath, "text")
+                                        OivSubOp(
+                                            index = opIndex,
+                                            tag = tag,
+                                            path = txtPath,
+                                            source = null,
+                                            detail = "Edit teks",
+                                            category = cat,
+                                            isAndroidRisky = risky,
+                                            nestedPreviewPaths = emptyList(),
+                                            element = child
+                                        )
+                                    }
+                                    else -> {
+                                        val delPath = child.textContent.trim().replace('\\', '/')
+                                        val (cat, risky) = classifyPath(delPath, "delete")
+                                        OivSubOp(
+                                            index = opIndex,
+                                            tag = tag,
+                                            path = delPath,
+                                            source = null,
+                                            detail = "Hapus file",
+                                            category = cat,
+                                            isAndroidRisky = risky,
+                                            nestedPreviewPaths = emptyList(),
+                                            element = child
+                                        )
+                                    }
+                                }
+                                subOps += subOp
+                            }
+                            tasks += OivArchiveTask(path, ops, subOps, el)
                         }
                     }
                 }
@@ -327,12 +543,20 @@ object OivInstaller {
         keyStore: KeyStoreManager,
         zipIndex: ZipEntryIndex = ZipEntryIndex(zip),
         skipAndroidRiskyFiles: Boolean = false,
+        selectedSubOpIndices: Set<Int>? = null,
         log: (String) -> Unit
     ) {
+        var subIdx = 0
         val children = el.childNodes
         for (i in 0 until children.length) {
             val op = children.item(i) as? Element ?: continue
-            when (op.tagName.lowercase()) {
+            val tag = op.tagName.lowercase()
+            if (tag !in OP_TAGS) continue
+            val currentSubIdx = subIdx++
+            if (selectedSubOpIndices != null && currentSubIdx !in selectedSubOpIndices) {
+                continue
+            }
+            when (tag) {
                 "add" -> {
                     val src = op.getAttribute("source").trim().takeIf { it.isNotBlank() }
                         ?: op.textContent.trim()
@@ -457,7 +681,7 @@ object OivInstaller {
                         val nestedOutTmp = File.createTempFile("oiv_nest_new_", ".rpf")
                         val nestedLayer = RpfLayer(Rpf7Engine.createEmpty(name))
                         try {
-                            runOps(nestedLayer, op, zip, keyStore, zipIndex, skipAndroidRiskyFiles, log)
+                            runOps(nestedLayer, op, zip, keyStore, zipIndex, skipAndroidRiskyFiles, null, log)
                             Rpf7Engine.rebuildToFile(nestedLayer, nestedOutTmp, keyStore)
                         } catch (t: Throwable) {
                             nestedOutTmp.delete()
@@ -481,7 +705,7 @@ object OivInstaller {
                             val nestedArch = Rpf7Engine.parseRpf(FileByteSource(nestedInTmp), name, keyStore)
                             val nestedLayer = RpfLayer(nestedArch, fileHandle = nestedInTmp)
                             try {
-                                runOps(nestedLayer, op, zip, keyStore, zipIndex, skipAndroidRiskyFiles, log)
+                                runOps(nestedLayer, op, zip, keyStore, zipIndex, skipAndroidRiskyFiles, null, log)
                                 Rpf7Engine.rebuildToFile(nestedLayer, nestedOutTmp, keyStore)
                             } finally {
                                 nestedLayer.cleanupTempFiles()
@@ -642,6 +866,7 @@ object OivInstaller {
         keyStore: KeyStoreManager,
         selectedTaskIndices: Set<Int>? = null,
         selectedAddIndices: Set<Int>? = null,
+        selectedSubOpsByTask: Map<Int, Set<Int>>? = null,
         skipAndroidRiskyFiles: Boolean = false,
         log: (String) -> Unit
     ): Int {
@@ -658,6 +883,20 @@ object OivInstaller {
                 if (selectedTaskIndices != null && taskIdx !in selectedTaskIndices) {
                     log("⏭️ Dilewati (tidak dicentang): ${task.path}")
                     continue
+                }
+                val taskSubOps = selectedSubOpsByTask?.get(taskIdx)
+                if (taskSubOps != null && taskSubOps.isEmpty()) {
+                    log("⏭️ Dilewati (semua isi tidak dicentang): ${task.path}")
+                    continue
+                }
+                if (skipAndroidRiskyFiles && task.subOps.isNotEmpty()) {
+                    val activeOps = task.subOps.filter { sub ->
+                        (taskSubOps == null || sub.index in taskSubOps) && !sub.isAndroidRisky
+                    }
+                    if (activeOps.isEmpty()) {
+                        log("⏭️ Dilewati (semua isi terkena Mode Aman Android): ${task.path}")
+                        continue
+                    }
                 }
                 val rel = task.path.replace('\\', '/').trimStart('/')
                 var target = resolveGameRelative(gameRoot, rel, mustExist = true, aliasNew = false)
@@ -683,7 +922,7 @@ object OivInstaller {
                         log("✨ Membuat RPF baru: $tail")
                         val layer = RpfLayer(Rpf7Engine.createEmpty(target.name))
                         try {
-                            runOps(layer, task.element, zip, keyStore, zipIndex, skipAndroidRiskyFiles, log)
+                            runOps(layer, task.element, zip, keyStore, zipIndex, skipAndroidRiskyFiles, taskSubOps, log)
                             log("⏳ Membangun RPF...")
                             DeviceStorage.atomicWriteFile(target) { tmp ->
                                 Rpf7Engine.rebuildToFile(layer, tmp, keyStore)
@@ -701,7 +940,7 @@ object OivInstaller {
                         }
                         val layer = RpfLayer(arch, fileHandle = target)
                         try {
-                            runOps(layer, task.element, zip, keyStore, zipIndex, skipAndroidRiskyFiles, log)
+                            runOps(layer, task.element, zip, keyStore, zipIndex, skipAndroidRiskyFiles, taskSubOps, log)
                             log("⏳ Membangun ulang RPF...")
                             val bak = File(target.parentFile, "${target.name}.bak")
                             if (DeviceStorage.copyBackupOnce(target, bak)) {

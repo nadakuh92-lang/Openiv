@@ -393,8 +393,10 @@ fun OpenIvRoot(
                             onCreateNewRpfForTask = { viewModel.buildNewRpfFromOivTask(it) },
                             onExportAddFile = { viewModel.exportOivAddFile(it) },
                             onToggleSelectTask = { viewModel.toggleOivTaskSelection(it) },
+                            onToggleSelectSubOp = { tIdx, subIdx -> viewModel.toggleOivSubOpSelection(tIdx, subIdx) },
+                            onToggleTaskCategory = { tIdx, cat -> viewModel.toggleOivTaskCategory(tIdx, cat) },
                             onToggleSelectAdd = { viewModel.toggleOivAddSelection(it) },
-                            onSelectAllOivItems = { viewModel.setOivSelectAll(it) },
+                            onApplyPreset = { viewModel.applyOivPreset(it) },
                             onToggleSkipAndroidRisky = { viewModel.setOivSkipAndroidRisky(it) },
                             onAutoInstallToGameFolder = {
                                 if (state.hasStorageAccess) {

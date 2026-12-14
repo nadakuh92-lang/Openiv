@@ -25,6 +25,7 @@ import com.openiv.lite.core.Mesh3dParser
 import com.openiv.lite.core.OivAddModFile
 import com.openiv.lite.core.OivArchiveTask
 import com.openiv.lite.core.OivInstaller
+import com.openiv.lite.core.OivOpCategory
 import com.openiv.lite.core.OivPackage
 import com.openiv.lite.core.Rpf7Engine
 import com.openiv.lite.core.RpfEncryption
@@ -57,6 +58,8 @@ import java.util.zip.ZipOutputStream
 enum class AppTab { RPF, OIV, MANAGER }
 
 enum class FileBrowserMode { RPF, YTD, GAME_DIR, MANAGER_GAME_DIR }
+
+enum class OivSelectionPreset { ALL, ANDROID_SAFE, CONFIG_DLC, NONE }
 
 data class TextEditorState(
     val name: String,
@@ -127,6 +130,7 @@ data class OpenIvUiState(
     val oivPackage: OivPackage? = null,
     val oivSelectedTasks: Set<Int> = emptySet(),
     val oivSelectedAdds: Set<Int> = emptySet(),
+    val oivSelectedSubOps: Map<Int, Set<Int>> = emptyMap(),
     val oivSkipAndroidRisky: Boolean = false,
     val oivLog: String = "Log instalasi: siap.",
     val managerGameRoot: File? = null,
@@ -1352,6 +1356,9 @@ class OpenIvViewModel(application: Application) : AndroidViewModel(application) 
                         oivPackage = pkg,
                         oivSelectedTasks = pkg.archiveTasks.indices.toSet(),
                         oivSelectedAdds = pkg.modsAdds.indices.toSet(),
+                        oivSelectedSubOps = pkg.archiveTasks.withIndex().associate { (idx, t) ->
+                            idx to t.subOps.map { sub -> sub.index }.toSet()
+                        },
                         oivLog = "Log instalasi: paket '${pkg.name}' siap (${pkg.entryNames.size} file).",
                         statusMessage = "OIV '${pkg.name}' siap."
                     )
@@ -1363,10 +1370,64 @@ class OpenIvViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun toggleOivTaskSelection(index: Int) {
+        val pkg = _uiState.value.oivPackage ?: return
+        val task = pkg.archiveTasks.getOrNull(index) ?: return
         _uiState.update { st ->
-            val next = st.oivSelectedTasks.toMutableSet()
-            if (!next.add(index)) next.remove(index)
-            st.copy(oivSelectedTasks = next)
+            val currentSub = st.oivSelectedSubOps[index] ?: emptySet()
+            val shouldUncheck = index in st.oivSelectedTasks && currentSub.isNotEmpty()
+            val nextTasks = st.oivSelectedTasks.toMutableSet()
+            val nextSubMap = st.oivSelectedSubOps.toMutableMap()
+            if (shouldUncheck) {
+                nextTasks.remove(index)
+                nextSubMap[index] = emptySet()
+                st.copy(oivSelectedTasks = nextTasks, oivSelectedSubOps = nextSubMap)
+            } else {
+                nextTasks.add(index)
+                nextSubMap[index] = task.subOps.map { it.index }.toSet()
+                val hasRisky = task.subOps.any { it.isAndroidRisky }
+                st.copy(
+                    oivSelectedTasks = nextTasks,
+                    oivSelectedSubOps = nextSubMap,
+                    oivSkipAndroidRisky = if (hasRisky) false else st.oivSkipAndroidRisky
+                )
+            }
+        }
+    }
+
+    fun toggleOivSubOpSelection(taskIndex: Int, subOpIndex: Int) {
+        val subOp = _uiState.value.oivPackage?.archiveTasks?.getOrNull(taskIndex)?.subOps?.firstOrNull { it.index == subOpIndex }
+        _uiState.update { st ->
+            val nextSubMap = st.oivSelectedSubOps.toMutableMap()
+            val currentSub = (nextSubMap[taskIndex] ?: emptySet()).toMutableSet()
+            val added = currentSub.add(subOpIndex)
+            if (!added) currentSub.remove(subOpIndex)
+            nextSubMap[taskIndex] = currentSub
+            val nextTasks = st.oivSelectedTasks.toMutableSet()
+            if (currentSub.isEmpty()) nextTasks.remove(taskIndex) else nextTasks.add(taskIndex)
+            val nextSkip = if (added && subOp?.isAndroidRisky == true) false else st.oivSkipAndroidRisky
+            st.copy(oivSelectedTasks = nextTasks, oivSelectedSubOps = nextSubMap, oivSkipAndroidRisky = nextSkip)
+        }
+    }
+
+    fun toggleOivTaskCategory(taskIndex: Int, category: OivOpCategory) {
+        val pkg = _uiState.value.oivPackage ?: return
+        val task = pkg.archiveTasks.getOrNull(taskIndex) ?: return
+        val catIndices = task.subOps.filter { it.category == category }.map { it.index }.toSet()
+        if (catIndices.isEmpty()) return
+        _uiState.update { st ->
+            val nextSubMap = st.oivSelectedSubOps.toMutableMap()
+            val currentSub = nextSubMap[taskIndex] ?: emptySet()
+            val allSelected = catIndices.all { it in currentSub }
+            val nextSub = if (allSelected) currentSub - catIndices else currentSub + catIndices
+            nextSubMap[taskIndex] = nextSub
+            val nextTasks = st.oivSelectedTasks.toMutableSet()
+            if (nextSub.isEmpty()) nextTasks.remove(taskIndex) else nextTasks.add(taskIndex)
+            val enablingRisky = !allSelected && task.subOps.any { it.category == category && it.isAndroidRisky }
+            st.copy(
+                oivSelectedTasks = nextTasks,
+                oivSelectedSubOps = nextSubMap,
+                oivSkipAndroidRisky = if (enablingRisky) false else st.oivSkipAndroidRisky
+            )
         }
     }
 
@@ -1378,18 +1439,100 @@ class OpenIvViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun setOivSelectAll(selected: Boolean) {
+    fun applyOivPreset(preset: OivSelectionPreset) {
         val pkg = _uiState.value.oivPackage ?: return
-        _uiState.update {
-            it.copy(
-                oivSelectedTasks = if (selected) pkg.archiveTasks.indices.toSet() else emptySet(),
-                oivSelectedAdds = if (selected) pkg.modsAdds.indices.toSet() else emptySet()
-            )
+        _uiState.update { st ->
+            when (preset) {
+                OivSelectionPreset.ALL -> {
+                    val subMap = pkg.archiveTasks.withIndex().associate { (idx, t) ->
+                        idx to t.subOps.map { it.index }.toSet()
+                    }
+                    st.copy(
+                        oivSelectedAdds = pkg.modsAdds.indices.toSet(),
+                        oivSelectedTasks = pkg.archiveTasks.indices.toSet(),
+                        oivSelectedSubOps = subMap,
+                        oivSkipAndroidRisky = false
+                    )
+                }
+                OivSelectionPreset.ANDROID_SAFE -> {
+                    val adds = pkg.modsAdds.withIndex()
+                        .filter { !it.value.isAndroidRisky }
+                        .map { it.index }
+                        .toSet()
+                    val subMap = pkg.archiveTasks.withIndex().associate { (idx, t) ->
+                        val ops = if (t.isUnusedPcArchive) emptySet()
+                        else t.subOps.filter { !it.isAndroidRisky }.map { it.index }.toSet()
+                        idx to ops
+                    }
+                    val tasks = subMap.filterValues { it.isNotEmpty() }.keys.toSet()
+                    st.copy(
+                        oivSelectedAdds = adds,
+                        oivSelectedTasks = tasks,
+                        oivSelectedSubOps = subMap,
+                        oivSkipAndroidRisky = true
+                    )
+                }
+                OivSelectionPreset.CONFIG_DLC -> {
+                    val adds = pkg.modsAdds.withIndex()
+                        .filter { !it.value.isAndroidRisky }
+                        .map { it.index }
+                        .toSet()
+                    val subMap = pkg.archiveTasks.withIndex().associate { (idx, t) ->
+                        val ops = if (t.isUnusedPcArchive) emptySet()
+                        else t.subOps.filter { it.category == OivOpCategory.CONFIG_XML }.map { it.index }.toSet()
+                        idx to ops
+                    }
+                    val tasks = subMap.filterValues { it.isNotEmpty() }.keys.toSet()
+                    st.copy(
+                        oivSelectedAdds = adds,
+                        oivSelectedTasks = tasks,
+                        oivSelectedSubOps = subMap,
+                        oivSkipAndroidRisky = true
+                    )
+                }
+                OivSelectionPreset.NONE -> {
+                    val subMap = pkg.archiveTasks.indices.associateWith { emptySet<Int>() }
+                    st.copy(
+                        oivSelectedAdds = emptySet(),
+                        oivSelectedTasks = emptySet(),
+                        oivSelectedSubOps = subMap
+                    )
+                }
+            }
         }
     }
 
+    fun setOivSelectAll(selected: Boolean) {
+        applyOivPreset(if (selected) OivSelectionPreset.ALL else OivSelectionPreset.NONE)
+    }
+
     fun setOivSkipAndroidRisky(skip: Boolean) {
-        _uiState.update { it.copy(oivSkipAndroidRisky = skip) }
+        val pkg = _uiState.value.oivPackage
+        _uiState.update { st ->
+            if (!skip || pkg == null) {
+                st.copy(oivSkipAndroidRisky = skip)
+            } else {
+                val nextSubMap = st.oivSelectedSubOps.toMutableMap()
+                val nextTasks = st.oivSelectedTasks.toMutableSet()
+                pkg.archiveTasks.forEachIndexed { idx, task ->
+                    val current = nextSubMap[idx] ?: emptySet()
+                    val filtered = current.filter { subIdx ->
+                        task.subOps.firstOrNull { it.index == subIdx }?.isAndroidRisky != true
+                    }.toSet()
+                    nextSubMap[idx] = filtered
+                    if (filtered.isEmpty()) nextTasks.remove(idx)
+                }
+                val nextAdds = st.oivSelectedAdds.filter { addIdx ->
+                    pkg.modsAdds.getOrNull(addIdx)?.isAndroidRisky != true
+                }.toSet()
+                st.copy(
+                    oivSkipAndroidRisky = true,
+                    oivSelectedAdds = nextAdds,
+                    oivSelectedTasks = nextTasks,
+                    oivSelectedSubOps = nextSubMap
+                )
+            }
+        }
     }
 
     fun exportOivModsZip() {
@@ -1511,9 +1654,13 @@ class OpenIvViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun installOivTaskToTargetUri(uri: Uri) {
-        val pkg = _uiState.value.oivPackage ?: return
+        val stNow = _uiState.value
+        val pkg = stNow.oivPackage ?: return
         val task = pendingOivTask ?: return
         pendingOivTask = null
+        val taskIdx = pkg.archiveTasks.indexOf(task)
+        val taskSubOps = if (taskIdx >= 0) stNow.oivSelectedSubOps[taskIdx] else null
+        val skipRisky = stNow.oivSkipAndroidRisky
         val name = DeviceStorage.getFileName(app, uri)
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true, oivLog = "▶ Instalasi ke $name...") }
@@ -1532,7 +1679,14 @@ class OpenIvViewModel(application: Application) : AndroidViewModel(application) 
                         val arch = Rpf7Engine.parseRpf(FileByteSource(targetFile), name, keyStore)
                         layer = RpfLayer(arch, fileHandle = targetFile)
                         ZipFile(pkg.oivFile).use { zip ->
-                            OivInstaller.runOps(layer, task.element, zip, keyStore) { line ->
+                            OivInstaller.runOps(
+                                layer = layer,
+                                el = task.element,
+                                zip = zip,
+                                keyStore = keyStore,
+                                skipAndroidRiskyFiles = skipRisky,
+                                selectedSubOpIndices = taskSubOps
+                            ) { line ->
                                 _uiState.update { st -> st.copy(oivLog = st.oivLog + "\n" + line) }
                             }
                         }
@@ -1569,7 +1723,11 @@ class OpenIvViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun buildNewRpfFromOivTask(task: OivArchiveTask) {
-        val pkg = _uiState.value.oivPackage ?: return
+        val stNow = _uiState.value
+        val pkg = stNow.oivPackage ?: return
+        val taskIdx = pkg.archiveTasks.indexOf(task)
+        val taskSubOps = if (taskIdx >= 0) stNow.oivSelectedSubOps[taskIdx] else null
+        val skipRisky = stNow.oivSkipAndroidRisky
         val rn = task.path.split('/', '\\').lastOrNull()?.ifEmpty { "archive.rpf" } ?: "archive.rpf"
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true, oivLog = "▶ Membuat $rn baru...") }
@@ -1581,7 +1739,14 @@ class OpenIvViewModel(application: Application) : AndroidViewModel(application) 
                     val layer = RpfLayer(Rpf7Engine.createEmpty(rn))
                     try {
                         ZipFile(pkg.oivFile).use { zip ->
-                            OivInstaller.runOps(layer, task.element, zip, keyStore) { line ->
+                            OivInstaller.runOps(
+                                layer = layer,
+                                el = task.element,
+                                zip = zip,
+                                keyStore = keyStore,
+                                skipAndroidRiskyFiles = skipRisky,
+                                selectedSubOpIndices = taskSubOps
+                            ) { line ->
                                 _uiState.update { st -> st.copy(oivLog = st.oivLog + "\n" + line) }
                             }
                         }
@@ -1625,6 +1790,7 @@ class OpenIvViewModel(application: Application) : AndroidViewModel(application) 
         val pkg = st.oivPackage ?: return
         val selTasks = st.oivSelectedTasks
         val selAdds = st.oivSelectedAdds
+        val selSubOps = st.oivSelectedSubOps
         val skipRisky = st.oivSkipAndroidRisky
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true, oivLog = "▶ Memulai instalasi ke ${gameRoot.absolutePath}...") }
@@ -1636,6 +1802,7 @@ class OpenIvViewModel(application: Application) : AndroidViewModel(application) 
                         keyStore = keyStore,
                         selectedTaskIndices = selTasks,
                         selectedAddIndices = selAdds,
+                        selectedSubOpsByTask = selSubOps,
                         skipAndroidRiskyFiles = skipRisky
                     ) { line ->
                         _uiState.update { cur -> cur.copy(oivLog = appendOivLog(cur.oivLog, line)) }
