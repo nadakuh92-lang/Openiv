@@ -25,6 +25,7 @@ import com.openiv.lite.core.Mesh3dParser
 import com.openiv.lite.core.OivAddModFile
 import com.openiv.lite.core.OivArchiveTask
 import com.openiv.lite.core.OivInstaller
+import com.openiv.lite.core.OivModGroup
 import com.openiv.lite.core.OivOpCategory
 import com.openiv.lite.core.OivPackage
 import com.openiv.lite.core.Rpf7Engine
@@ -57,9 +58,30 @@ import java.util.zip.ZipOutputStream
 
 enum class AppTab { RPF, OIV, MANAGER }
 
-enum class FileBrowserMode { RPF, YTD, GAME_DIR, MANAGER_GAME_DIR }
+enum class FileBrowserMode { RPF, YTD, GAME_DIR, MANAGER_GAME_DIR, OIV_BATCH_DIR, BATCH_GAME_DIR }
 
 enum class OivSelectionPreset { ALL, ANDROID_SAFE, CONFIG_DLC, NONE }
+
+enum class OivBatchStatus { PENDING, INSTALLING, DONE, FAILED, SKIPPED }
+
+data class OivBatchItem(
+    val id: String,
+    val fileName: String,
+    val pkg: OivPackage,
+    val isTempCopy: Boolean,
+    val checked: Boolean = true,
+    val status: OivBatchStatus = OivBatchStatus.PENDING,
+    val resultMessage: String = "",
+    val customSelectedAdds: Set<Int>? = null,
+    val customSelectedTasks: Set<Int>? = null,
+    val customSelectedSubOps: Map<Int, Set<Int>>? = null
+)
+
+data class OivBatchProgress(
+    val currentIndex: Int,
+    val totalCount: Int,
+    val currentName: String
+)
 
 data class TextEditorState(
     val name: String,
@@ -133,6 +155,11 @@ data class OpenIvUiState(
     val oivSelectedSubOps: Map<Int, Set<Int>> = emptyMap(),
     val oivSkipAndroidRisky: Boolean = false,
     val oivLog: String = "Log instalasi: siap.",
+    val oivBatchQueue: List<OivBatchItem> = emptyList(),
+    val oivShowBatchView: Boolean = false,
+    val oivInspectingBatchId: String? = null,
+    val oivBatchProgress: OivBatchProgress? = null,
+    val savedGameDir: File? = null,
     val managerGameRoot: File? = null,
     val managerUpdateRpf: File? = null,
     val candidateGameFolders: List<File> = emptyList(),
@@ -246,7 +273,8 @@ class OpenIvViewModel(application: Application) : AndroidViewModel(application) 
         when (mode) {
             FileBrowserMode.RPF -> openRpfFromFile(file)
             FileBrowserMode.YTD -> openStandaloneResourceFile(file)
-            FileBrowserMode.GAME_DIR, FileBrowserMode.MANAGER_GAME_DIR -> Unit
+            FileBrowserMode.OIV_BATCH_DIR -> addOivFilesToBatch(listOf(file to false))
+            FileBrowserMode.GAME_DIR, FileBrowserMode.MANAGER_GAME_DIR, FileBrowserMode.BATCH_GAME_DIR -> Unit
         }
     }
 
@@ -254,11 +282,20 @@ class OpenIvViewModel(application: Application) : AndroidViewModel(application) 
         val mode = _uiState.value.fileBrowserMode
         val dir = _uiState.value.fileBrowserPath
         closeFileBrowser()
-        saveLastGameDir(dir)
-        if (mode == FileBrowserMode.MANAGER_GAME_DIR) {
-            loadGameWorkspace(dir)
-        } else {
-            installOivToFolder(dir)
+        when (mode) {
+            FileBrowserMode.MANAGER_GAME_DIR -> {
+                saveLastGameDir(dir)
+                loadGameWorkspace(dir)
+            }
+            FileBrowserMode.OIV_BATCH_DIR -> loadOivFolderIntoBatch(dir)
+            FileBrowserMode.BATCH_GAME_DIR -> {
+                saveLastGameDir(dir)
+                installOivBatchToFolder(dir)
+            }
+            else -> {
+                saveLastGameDir(dir)
+                installOivToFolder(dir)
+            }
         }
     }
 
@@ -1323,9 +1360,14 @@ class OpenIvViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun oivWorkDir(): File = File(app.cacheDir, "rpf_work").apply { mkdirs() }
 
-    private fun cleanOldOivTempFiles() {
+    private fun cleanOldOivTempFiles(preserveBatchFiles: Boolean = false) {
+        val protectedPaths = if (preserveBatchFiles) {
+            _uiState.value.oivBatchQueue.map { it.pkg.oivFile.absolutePath }.toSet()
+        } else {
+            emptySet()
+        }
         File(app.cacheDir, "rpf_work").listFiles()
-            ?.filter { it.name.startsWith("oiv_") }
+            ?.filter { it.name.startsWith("oiv_") && it.absolutePath !in protectedPaths }
             ?.forEach { it.delete() }
     }
 
@@ -1337,7 +1379,7 @@ class OpenIvViewModel(application: Application) : AndroidViewModel(application) 
                 runCatching {
                     val direct = DeviceStorage.resolveDirectFileIfReadable(app, uri)
                     val oivFile = if (direct != null) {
-                        cleanOldOivTempFiles()
+                        cleanOldOivTempFiles(preserveBatchFiles = true)
                         direct
                     } else {
                         _uiState.update {
@@ -1359,6 +1401,8 @@ class OpenIvViewModel(application: Application) : AndroidViewModel(application) 
                         oivSelectedSubOps = pkg.archiveTasks.withIndex().associate { (idx, t) ->
                             idx to t.subOps.map { sub -> sub.index }.toSet()
                         },
+                        oivShowBatchView = false,
+                        oivInspectingBatchId = null,
                         oivLog = "Log instalasi: paket '${pkg.name}' siap (${pkg.entryNames.size} file).",
                         statusMessage = "OIV '${pkg.name}' siap."
                     )
@@ -1432,10 +1476,86 @@ class OpenIvViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun toggleOivAddSelection(index: Int) {
+        val addItem = _uiState.value.oivPackage?.modsAdds?.getOrNull(index)
         _uiState.update { st ->
             val next = st.oivSelectedAdds.toMutableSet()
-            if (!next.add(index)) next.remove(index)
-            st.copy(oivSelectedAdds = next)
+            val added = next.add(index)
+            if (!added) next.remove(index)
+            val nextSkip = if (added && addItem?.isAndroidRisky == true) false else st.oivSkipAndroidRisky
+            st.copy(oivSelectedAdds = next, oivSkipAndroidRisky = nextSkip)
+        }
+    }
+
+    fun toggleOivModGroup(group: OivModGroup) {
+        val pkg = _uiState.value.oivPackage ?: return
+        val groupAdds = pkg.modsAdds.withIndex().filter { it.value.modGroup == group }.map { it.index }.toSet()
+        val groupSubsByTask = pkg.archiveTasks.withIndex().associate { (tIdx, t) ->
+            tIdx to t.subOps.filter { it.modGroup == group }.map { it.index }.toSet()
+        }.filterValues { it.isNotEmpty() }
+        if (groupAdds.isEmpty() && groupSubsByTask.isEmpty()) return
+
+        _uiState.update { st ->
+            val allAddsSelected = groupAdds.all { it in st.oivSelectedAdds }
+            val allSubsSelected = groupSubsByTask.all { (tIdx, subIndices) ->
+                val cur = st.oivSelectedSubOps[tIdx] ?: emptySet()
+                subIndices.all { it in cur }
+            }
+            val shouldUncheck = allAddsSelected && allSubsSelected
+
+            val nextAdds = st.oivSelectedAdds.toMutableSet()
+            if (shouldUncheck) nextAdds.removeAll(groupAdds) else nextAdds.addAll(groupAdds)
+
+            val nextSubMap = st.oivSelectedSubOps.toMutableMap()
+            val nextTasks = st.oivSelectedTasks.toMutableSet()
+            for ((tIdx, subIndices) in groupSubsByTask) {
+                val cur = nextSubMap[tIdx] ?: emptySet()
+                val updated = if (shouldUncheck) cur - subIndices else cur + subIndices
+                nextSubMap[tIdx] = updated
+                if (updated.isEmpty()) nextTasks.remove(tIdx) else nextTasks.add(tIdx)
+            }
+
+            val enablingRisky = !shouldUncheck && (
+                groupAdds.any { pkg.modsAdds[it].isAndroidRisky } ||
+                    groupSubsByTask.any { (tIdx, subIndices) ->
+                        pkg.archiveTasks[tIdx].subOps.any { it.index in subIndices && it.isAndroidRisky }
+                    }
+                )
+            st.copy(
+                oivSelectedAdds = nextAdds,
+                oivSelectedTasks = nextTasks,
+                oivSelectedSubOps = nextSubMap,
+                oivSkipAndroidRisky = if (enablingRisky) false else st.oivSkipAndroidRisky
+            )
+        }
+    }
+
+    fun selectSafeOnlyInModGroup(group: OivModGroup) {
+        val pkg = _uiState.value.oivPackage ?: return
+        val groupAdds = pkg.modsAdds.withIndex().filter { it.value.modGroup == group }
+        _uiState.update { st ->
+            val nextAdds = st.oivSelectedAdds.toMutableSet()
+            groupAdds.forEach { (idx, add) ->
+                if (add.isAndroidRisky) nextAdds.remove(idx) else nextAdds.add(idx)
+            }
+            val nextSubMap = st.oivSelectedSubOps.toMutableMap()
+            val nextTasks = st.oivSelectedTasks.toMutableSet()
+            pkg.archiveTasks.forEachIndexed { tIdx, task ->
+                val groupOps = task.subOps.filter { it.modGroup == group }
+                if (groupOps.isNotEmpty()) {
+                    val safeIndices = if (task.isUnusedPcArchive) emptySet()
+                    else groupOps.filter { !it.isAndroidRisky }.map { it.index }.toSet()
+                    val allGroupIndices = groupOps.map { it.index }.toSet()
+                    val cur = nextSubMap[tIdx] ?: emptySet()
+                    val updated = (cur - allGroupIndices) + safeIndices
+                    nextSubMap[tIdx] = updated
+                    if (updated.isEmpty()) nextTasks.remove(tIdx) else nextTasks.add(tIdx)
+                }
+            }
+            st.copy(
+                oivSelectedAdds = nextAdds,
+                oivSelectedTasks = nextTasks,
+                oivSelectedSubOps = nextSubMap
+            )
         }
     }
 
@@ -1786,6 +1906,7 @@ class OpenIvViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun installOivToFolder(gameRoot: File) {
+        saveLastGameDir(gameRoot)
         val st = _uiState.value
         val pkg = st.oivPackage ?: return
         val selTasks = st.oivSelectedTasks
@@ -1825,11 +1946,419 @@ class OpenIvViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    /* ---------- Multi-OIV Batch Queue Installer ---------- */
+
+    private fun naturalCompareNames(a: String, b: String): Int {
+        val tokenRegex = Regex("(\\d+|\\D+)")
+        val ta = tokenRegex.findAll(a).map { it.value }.toList()
+        val tb = tokenRegex.findAll(b).map { it.value }.toList()
+        val count = minOf(ta.size, tb.size)
+        for (i in 0 until count) {
+            val sa = ta[i]
+            val sb = tb[i]
+            val isNumA = sa[0].isDigit()
+            val isNumB = sb[0].isDigit()
+            val cmp = if (isNumA && isNumB) {
+                val trimA = sa.trimStart('0').ifEmpty { "0" }
+                val trimB = sb.trimStart('0').ifEmpty { "0" }
+                if (trimA.length != trimB.length) trimA.length.compareTo(trimB.length)
+                else trimA.compareTo(trimB)
+            } else {
+                sa.compareTo(sb, ignoreCase = true)
+            }
+            if (cmp != 0) return cmp
+        }
+        return ta.size.compareTo(tb.size)
+    }
+
+    fun addOivPackagesFromUris(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isBusy = true,
+                    statusMessage = "Membaca ${uris.size} paket .OIV..."
+                )
+            }
+            val parsed = withContext(Dispatchers.IO) {
+                val items = mutableListOf<OivBatchItem>()
+                val errors = mutableListOf<String>()
+                for ((idx, uri) in uris.withIndex()) {
+                    val name = DeviceStorage.getFileName(app, uri)
+                    _uiState.update { st ->
+                        st.copy(statusMessage = "Membaca (${idx + 1}/${uris.size}): $name...")
+                    }
+                    runCatching {
+                        val direct = DeviceStorage.resolveDirectFileIfReadable(app, uri)
+                        val isTemp = direct == null
+                        val oivFile = direct ?: DeviceStorage.copyUriToTempFile(
+                            app,
+                            uri,
+                            name,
+                            cleanPrefix = "oiv_batch_${System.nanoTime()}_"
+                        )
+                        val pkg = OivInstaller.parsePackage(oivFile)
+                        OivBatchItem(
+                            id = "${oivFile.absolutePath}_${System.nanoTime()}",
+                            fileName = oivFile.name,
+                            pkg = pkg,
+                            isTempCopy = isTemp
+                        )
+                    }.onSuccess { item ->
+                        items += item
+                    }.onFailure { err ->
+                        errors += "$name: ${err.message ?: err.javaClass.simpleName}"
+                    }
+                }
+                items to errors
+            }
+            val (newItems, errors) = parsed
+            _uiState.update { st ->
+                val existingPaths = st.oivBatchQueue.map { it.pkg.oivFile.absolutePath }.toSet()
+                val uniqueNew = newItems.filter { it.pkg.oivFile.absolutePath !in existingPaths }
+                val merged = (st.oivBatchQueue + uniqueNew)
+                    .sortedWith { x, y -> naturalCompareNames(x.fileName, y.fileName) }
+                val logMsgs = buildString {
+                    if (uniqueNew.isNotEmpty()) {
+                        append("📦 ${uniqueNew.size} file .OIV ditambahkan ke antrean (total ${merged.size}).")
+                    }
+                    if (errors.isNotEmpty()) {
+                        if (isNotEmpty()) append("\n")
+                        append("⚠️ Gagal membaca ${errors.size} file: ${errors.joinToString("; ")}")
+                    }
+                }.ifEmpty { "Tidak ada file .OIV baru yang ditambahkan." }
+                st.copy(
+                    isBusy = false,
+                    oivBatchQueue = merged,
+                    oivShowBatchView = merged.isNotEmpty(),
+                    oivInspectingBatchId = null,
+                    statusMessage = "Antrean .OIV: ${merged.size} paket siap.",
+                    oivLog = appendOivLog(st.oivLog, logMsgs)
+                )
+            }
+        }
+    }
+
+    fun loadOivFolderIntoBatch(dir: File) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, statusMessage = "Memindai file .OIV di ${dir.name}...") }
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val files = dir.listFiles()
+                        ?.filter { it.isFile && it.name.endsWith(".oiv", ignoreCase = true) }
+                        ?.sortedWith { a, b -> naturalCompareNames(a.name, b.name) }
+                        ?: emptyList()
+                    require(files.isNotEmpty()) { "Tidak ada file .oiv di folder ${dir.name}." }
+                    val items = mutableListOf<OivBatchItem>()
+                    val errors = mutableListOf<String>()
+                    for ((idx, f) in files.withIndex()) {
+                        _uiState.update { st ->
+                            st.copy(statusMessage = "Membaca (${idx + 1}/${files.size}): ${f.name}...")
+                        }
+                        runCatching {
+                            val pkg = OivInstaller.parsePackage(f)
+                            OivBatchItem(
+                                id = "${f.absolutePath}_${System.nanoTime()}",
+                                fileName = f.name,
+                                pkg = pkg,
+                                isTempCopy = false
+                            )
+                        }.onSuccess { items += it }
+                            .onFailure { err -> errors += "${f.name}: ${err.message ?: err.javaClass.simpleName}" }
+                    }
+                    items to errors
+                }
+            }
+            result.onSuccess { (newItems, errors) ->
+                _uiState.update { st ->
+                    val existingPaths = st.oivBatchQueue.map { it.pkg.oivFile.absolutePath }.toSet()
+                    val uniqueNew = newItems.filter { it.pkg.oivFile.absolutePath !in existingPaths }
+                    val merged = (st.oivBatchQueue + uniqueNew)
+                        .sortedWith { x, y -> naturalCompareNames(x.fileName, y.fileName) }
+                    val note = buildString {
+                        append("📁 Memuat ${uniqueNew.size} file .OIV dari ${dir.name} (total antrean: ${merged.size}).")
+                        if (errors.isNotEmpty()) append("\n⚠️ Gagal baca: ${errors.joinToString("; ")}")
+                    }
+                    st.copy(
+                        isBusy = false,
+                        oivBatchQueue = merged,
+                        oivShowBatchView = merged.isNotEmpty(),
+                        oivInspectingBatchId = null,
+                        statusMessage = "Antrean siap: ${merged.size} file .OIV.",
+                        oivLog = appendOivLog(st.oivLog, note)
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isBusy = false,
+                        statusMessage = "❌ ${err.message}",
+                        oivLog = appendOivLog(it.oivLog, "❌ ${err.message}")
+                    )
+                }
+            }
+        }
+    }
+
+    private fun addOivFilesToBatch(files: List<Pair<File, Boolean>>) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, statusMessage = "Membaca file .OIV...") }
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    files.map { (f, isTemp) ->
+                        val pkg = OivInstaller.parsePackage(f)
+                        OivBatchItem(
+                            id = "${f.absolutePath}_${System.nanoTime()}",
+                            fileName = f.name,
+                            pkg = pkg,
+                            isTempCopy = isTemp
+                        )
+                    }
+                }
+            }
+            res.onSuccess { added ->
+                _uiState.update { st ->
+                    val existingPaths = st.oivBatchQueue.map { it.pkg.oivFile.absolutePath }.toSet()
+                    val uniqueNew = added.filter { it.pkg.oivFile.absolutePath !in existingPaths }
+                    val merged = (st.oivBatchQueue + uniqueNew)
+                        .sortedWith { x, y -> naturalCompareNames(x.fileName, y.fileName) }
+                    st.copy(
+                        isBusy = false,
+                        oivBatchQueue = merged,
+                        oivShowBatchView = true,
+                        oivInspectingBatchId = null,
+                        statusMessage = "Antrean siap: ${merged.size} paket .OIV."
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update { it.copy(isBusy = false, statusMessage = "❌ Gagal membaca .OIV: ${err.message}") }
+            }
+        }
+    }
+
+    fun toggleBatchItemChecked(id: String) {
+        _uiState.update { st ->
+            st.copy(
+                oivBatchQueue = st.oivBatchQueue.map { item ->
+                    if (item.id == id) item.copy(checked = !item.checked) else item
+                }
+            )
+        }
+    }
+
+    fun setBatchAllChecked(checked: Boolean) {
+        _uiState.update { st ->
+            st.copy(
+                oivBatchQueue = st.oivBatchQueue.map { it.copy(checked = checked) }
+            )
+        }
+    }
+
+    fun moveBatchItem(id: String, delta: Int) {
+        _uiState.update { st ->
+            val list = st.oivBatchQueue.toMutableList()
+            val idx = list.indexOfFirst { it.id == id }
+            val targetIdx = idx + delta
+            if (idx < 0 || targetIdx !in list.indices) return@update st
+            val item = list.removeAt(idx)
+            list.add(targetIdx, item)
+            st.copy(oivBatchQueue = list)
+        }
+    }
+
+    fun removeBatchItem(id: String) {
+        val removed = _uiState.value.oivBatchQueue.firstOrNull { it.id == id }
+        if (removed?.isTempCopy == true) {
+            removed.pkg.oivFile.delete()
+        }
+        _uiState.update { st ->
+            val next = st.oivBatchQueue.filterNot { it.id == id }
+            st.copy(
+                oivBatchQueue = next,
+                oivShowBatchView = next.isNotEmpty() && st.oivShowBatchView,
+                oivInspectingBatchId = if (st.oivInspectingBatchId == id) null else st.oivInspectingBatchId
+            )
+        }
+    }
+
+    fun sortBatchQueueNaturally() {
+        _uiState.update { st ->
+            st.copy(
+                oivBatchQueue = st.oivBatchQueue.sortedWith { a, b ->
+                    naturalCompareNames(a.fileName, b.fileName)
+                }
+            )
+        }
+        setStatus("Antrean diurutkan sesuai nomor urut (1 → 9).")
+    }
+
+    fun clearBatchQueue() {
+        _uiState.value.oivBatchQueue.forEach { item ->
+            if (item.isTempCopy) item.pkg.oivFile.delete()
+        }
+        _uiState.update {
+            it.copy(
+                oivBatchQueue = emptyList(),
+                oivShowBatchView = false,
+                oivInspectingBatchId = null,
+                oivBatchProgress = null
+            )
+        }
+    }
+
+    fun setShowBatchView(show: Boolean) {
+        if (show) saveCurrentInspectingBatchSelection()
+        _uiState.update { it.copy(oivShowBatchView = show) }
+    }
+
+    private fun saveCurrentInspectingBatchSelection() {
+        val st = _uiState.value
+        val inspectId = st.oivInspectingBatchId ?: return
+        val pkg = st.oivPackage ?: return
+        val existing = st.oivBatchQueue.firstOrNull { it.id == inspectId } ?: return
+        if (existing.pkg.oivFile.absolutePath != pkg.oivFile.absolutePath) return
+        _uiState.update { cur ->
+            cur.copy(
+                oivBatchQueue = cur.oivBatchQueue.map { item ->
+                    if (item.id == inspectId) {
+                        item.copy(
+                            customSelectedAdds = cur.oivSelectedAdds,
+                            customSelectedTasks = cur.oivSelectedTasks,
+                            customSelectedSubOps = cur.oivSelectedSubOps
+                        )
+                    } else item
+                }
+            )
+        }
+    }
+
+    fun openBatchItemDetail(item: OivBatchItem) {
+        saveCurrentInspectingBatchSelection()
+        val pkg = item.pkg
+        val defaultAdds = pkg.modsAdds.indices.toSet()
+        val defaultTasks = pkg.archiveTasks.indices.toSet()
+        val defaultSubs = pkg.archiveTasks.withIndex().associate { (idx, t) ->
+            idx to t.subOps.map { sub -> sub.index }.toSet()
+        }
+        _uiState.update {
+            it.copy(
+                oivPackage = pkg,
+                oivSelectedAdds = item.customSelectedAdds ?: defaultAdds,
+                oivSelectedTasks = item.customSelectedTasks ?: defaultTasks,
+                oivSelectedSubOps = item.customSelectedSubOps ?: defaultSubs,
+                oivShowBatchView = false,
+                oivInspectingBatchId = item.id,
+                statusMessage = "Mengatur isi ${item.fileName}."
+            )
+        }
+    }
+
+    fun installOivBatchToFolder(gameRoot: File) {
+        saveCurrentInspectingBatchSelection()
+        saveLastGameDir(gameRoot)
+        val st = _uiState.value
+        val queueSnapshot = st.oivBatchQueue
+        val checkedItems = queueSnapshot.filter { it.checked }
+        if (checkedItems.isEmpty()) return
+        val skipRisky = st.oivSkipAndroidRisky
+
+        viewModelScope.launch {
+            _uiState.update { cur ->
+                cur.copy(
+                    isBusy = true,
+                    oivBatchQueue = cur.oivBatchQueue.map { item ->
+                        if (item.checked) item.copy(status = OivBatchStatus.PENDING, resultMessage = "")
+                        else item.copy(status = OivBatchStatus.SKIPPED, resultMessage = "Tidak dicentang")
+                    },
+                    oivLog = "▶ Memulai instalasi batch ${checkedItems.size} file .OIV ke ${gameRoot.absolutePath}..."
+                )
+            }
+
+            val summary = withContext(Dispatchers.IO) {
+                var okPackages = 0
+                var failPackages = 0
+                val total = checkedItems.size
+                for ((idx, item) in checkedItems.withIndex()) {
+                    _uiState.update { cur ->
+                        cur.copy(
+                            oivBatchProgress = OivBatchProgress(idx + 1, total, item.fileName),
+                            statusMessage = "Batch (${idx + 1}/$total): ${item.fileName}...",
+                            oivBatchQueue = cur.oivBatchQueue.map { q ->
+                                if (q.id == item.id) q.copy(status = OivBatchStatus.INSTALLING) else q
+                            },
+                            oivLog = appendOivLog(
+                                cur.oivLog,
+                                "\n==============================\n📦 [${idx + 1}/$total] ${item.pkg.name} (${item.fileName})"
+                            )
+                        )
+                    }
+                    val runRes = runCatching {
+                        OivInstaller.installToGameFolder(
+                            pkg = item.pkg,
+                            gameRoot = gameRoot,
+                            keyStore = keyStore,
+                            selectedTaskIndices = item.customSelectedTasks,
+                            selectedAddIndices = item.customSelectedAdds,
+                            selectedSubOpsByTask = item.customSelectedSubOps,
+                            skipAndroidRiskyFiles = skipRisky
+                        ) { line ->
+                            _uiState.update { cur -> cur.copy(oivLog = appendOivLog(cur.oivLog, line)) }
+                        }
+                    }
+                    runRes.onSuccess { count ->
+                        okPackages++
+                        _uiState.update { cur ->
+                            cur.copy(
+                                oivBatchQueue = cur.oivBatchQueue.map { q ->
+                                    if (q.id == item.id) {
+                                        q.copy(
+                                            status = OivBatchStatus.DONE,
+                                            resultMessage = "$count target terinstal"
+                                        )
+                                    } else q
+                                }
+                            )
+                        }
+                    }.onFailure { err ->
+                        failPackages++
+                        val msg = err.message ?: err.javaClass.simpleName
+                        _uiState.update { cur ->
+                            cur.copy(
+                                oivBatchQueue = cur.oivBatchQueue.map { q ->
+                                    if (q.id == item.id) {
+                                        q.copy(status = OivBatchStatus.FAILED, resultMessage = msg)
+                                    } else q
+                                },
+                                oivLog = appendOivLog(cur.oivLog, "❌ Gagal pada ${item.fileName}: $msg")
+                            )
+                        }
+                    }
+                }
+                okPackages to failPackages
+            }
+
+            val (okCount, failCount) = summary
+            val doneMsg = if (failCount == 0) {
+                "✅ Batch selesai: semua $okCount paket .OIV berhasil diinstal!"
+            } else {
+                "⚠️ Batch selesai: $okCount berhasil, $failCount gagal (cek log)."
+            }
+            _uiState.update { cur ->
+                cur.copy(
+                    isBusy = false,
+                    oivBatchProgress = null,
+                    statusMessage = doneMsg,
+                    oivLog = appendOivLog(cur.oivLog, "\n$doneMsg")
+                )
+            }
+        }
+    }
+
     /* ---------- DLC & Backup (.bak) Manager ---------- */
 
     private fun saveLastGameDir(dir: File) {
         prefs.edit().putString("last_game_dir", dir.absolutePath).apply()
-        _uiState.update { it.copy(fileBrowserPath = dir) }
+        _uiState.update { it.copy(fileBrowserPath = dir, savedGameDir = dir) }
     }
 
     private fun refreshManagerCandidatesAndSaved() {
@@ -1838,13 +2367,18 @@ class OpenIvViewModel(application: Application) : AndroidViewModel(application) 
             val candidates = withContext(Dispatchers.IO) {
                 GameModManager.detectCandidateGameFolders()
             }
-            _uiState.update { it.copy(candidateGameFolders = candidates) }
+            val savedPath = prefs.getString("last_game_dir", null)
+            val savedDir = savedPath?.let { File(it) }?.takeIf { it.isDirectory }
+            val resolvedSaved = savedDir ?: candidates.firstOrNull()
+            _uiState.update {
+                it.copy(
+                    candidateGameFolders = candidates,
+                    savedGameDir = it.savedGameDir ?: resolvedSaved
+                )
+            }
             if (_uiState.value.managerGameRoot == null) {
-                val savedPath = prefs.getString("last_game_dir", null)
-                val savedDir = savedPath?.let { File(it) }?.takeIf { it.isDirectory }
-                val target = savedDir ?: candidates.firstOrNull()
-                if (target != null && _uiState.value.activeTab == AppTab.MANAGER) {
-                    loadGameWorkspace(target)
+                if (resolvedSaved != null && _uiState.value.activeTab == AppTab.MANAGER) {
+                    loadGameWorkspace(resolvedSaved)
                 }
             }
         }

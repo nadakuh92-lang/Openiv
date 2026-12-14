@@ -202,9 +202,10 @@ fun FileBrowserDialog(
     val filtered = items.filter { f ->
         if (f.isDirectory) true
         else when (mode) {
-            FileBrowserMode.GAME_DIR, FileBrowserMode.MANAGER_GAME_DIR -> false
+            FileBrowserMode.GAME_DIR, FileBrowserMode.MANAGER_GAME_DIR, FileBrowserMode.BATCH_GAME_DIR -> false
             FileBrowserMode.RPF -> f.name.endsWith(".rpf", ignoreCase = true)
             FileBrowserMode.YTD -> Regex("\\.(ytd|ydr|ydd|yft|dds)$", RegexOption.IGNORE_CASE).containsMatchIn(f.name)
+            FileBrowserMode.OIV_BATCH_DIR -> f.name.endsWith(".oiv", ignoreCase = true)
         }
     }
 
@@ -235,7 +236,8 @@ fun FileBrowserDialog(
                                 text = when (mode) {
                                     FileBrowserMode.RPF -> "Penjelajah File HP (.RPF)"
                                     FileBrowserMode.YTD -> "Pilih .YTD / 3D / .DDS"
-                                    FileBrowserMode.GAME_DIR, FileBrowserMode.MANAGER_GAME_DIR -> "Pilih Folder Game"
+                                    FileBrowserMode.GAME_DIR, FileBrowserMode.MANAGER_GAME_DIR, FileBrowserMode.BATCH_GAME_DIR -> "Pilih Folder Game"
+                                    FileBrowserMode.OIV_BATCH_DIR -> "Pilih Folder Berisi .OIV"
                                 },
                                 style = MaterialTheme.typography.titleSmall
                             )
@@ -248,11 +250,15 @@ fun FileBrowserDialog(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                        if (mode == FileBrowserMode.GAME_DIR || mode == FileBrowserMode.MANAGER_GAME_DIR) {
+                        if (mode == FileBrowserMode.GAME_DIR ||
+                            mode == FileBrowserMode.MANAGER_GAME_DIR ||
+                            mode == FileBrowserMode.BATCH_GAME_DIR ||
+                            mode == FileBrowserMode.OIV_BATCH_DIR
+                        ) {
                             FilledTonalButton(onClick = onConfirmFolder) {
                                 Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("Pilih")
+                                Text(if (mode == FileBrowserMode.OIV_BATCH_DIR) "Muat Folder" else "Pilih")
                             }
                         } else {
                             TextButton(onClick = onPickSystemSaf) {
@@ -281,8 +287,11 @@ fun FileBrowserDialog(
                         )
                         Spacer(Modifier.height(10.dp))
                         Text(
-                            text = if (mode == FileBrowserMode.GAME_DIR || mode == FileBrowserMode.MANAGER_GAME_DIR) "Tidak ada subfolder di sini."
-                            else "Tidak ada folder atau file yang cocok di folder ini.",
+                            text = if (mode == FileBrowserMode.GAME_DIR || mode == FileBrowserMode.MANAGER_GAME_DIR || mode == FileBrowserMode.BATCH_GAME_DIR) {
+                                "Tidak ada subfolder di sini."
+                            } else {
+                                "Tidak ada folder atau file yang cocok di folder ini."
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

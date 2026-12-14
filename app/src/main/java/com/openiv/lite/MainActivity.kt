@@ -165,6 +165,9 @@ fun OpenIvRoot(
     val openOivLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let { viewModel.openOivPackageUri(it) }
     }
+    val openMultipleOivLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) viewModel.addOivPackagesFromUris(uris)
+    }
     val oivTargetRpfLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let { viewModel.installOivTaskToTargetUri(it) }
     }
@@ -186,6 +189,14 @@ fun OpenIvRoot(
 
     BackHandler(enabled = state.activeTab == AppTab.RPF && state.canGoBack) {
         viewModel.navigateBackRpf()
+    }
+    BackHandler(
+        enabled = state.activeTab == AppTab.OIV &&
+            !state.oivShowBatchView &&
+            state.oivBatchQueue.isNotEmpty() &&
+            !state.isBusy
+    ) {
+        viewModel.setShowBatchView(true)
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -385,6 +396,14 @@ fun OpenIvRoot(
                         AppTab.OIV -> OivInstallerScreen(
                             state = state,
                             onPickOivPackage = { openOivLauncher.launch(arrayOf("*/*")) },
+                            onPickMultipleOivPackages = { openMultipleOivLauncher.launch(arrayOf("*/*")) },
+                            onPickOivFolderForBatch = {
+                                if (state.hasStorageAccess) {
+                                    viewModel.openFileBrowser(FileBrowserMode.OIV_BATCH_DIR)
+                                } else {
+                                    viewModel.setStatus("Aktifkan izin akses semua file dulu untuk memuat 1 folder .OIV, atau gunakan tombol Instal Banyak.")
+                                }
+                            },
                             onExportModsZip = { viewModel.exportOivModsZip() },
                             onInstallTaskToRpf = { task ->
                                 viewModel.prepareOivTargetRpf(task)
@@ -396,6 +415,8 @@ fun OpenIvRoot(
                             onToggleSelectSubOp = { tIdx, subIdx -> viewModel.toggleOivSubOpSelection(tIdx, subIdx) },
                             onToggleTaskCategory = { tIdx, cat -> viewModel.toggleOivTaskCategory(tIdx, cat) },
                             onToggleSelectAdd = { viewModel.toggleOivAddSelection(it) },
+                            onToggleModGroup = { viewModel.toggleOivModGroup(it) },
+                            onSelectSafeInModGroup = { viewModel.selectSafeOnlyInModGroup(it) },
                             onApplyPreset = { viewModel.applyOivPreset(it) },
                             onToggleSkipAndroidRisky = { viewModel.setOivSkipAndroidRisky(it) },
                             onAutoInstallToGameFolder = {
@@ -405,6 +426,23 @@ fun OpenIvRoot(
                                     viewModel.setStatus("Aktifkan izin akses semua file terlebih dahulu untuk instal otomatis ke folder game.")
                                 }
                             },
+                            onDirectInstallSingleToSavedDir = { dir -> viewModel.installOivToFolder(dir) },
+                            onToggleBatchItem = { viewModel.toggleBatchItemChecked(it) },
+                            onSetBatchAllChecked = { viewModel.setBatchAllChecked(it) },
+                            onMoveBatchItem = { id, delta -> viewModel.moveBatchItem(id, delta) },
+                            onRemoveBatchItem = { viewModel.removeBatchItem(it) },
+                            onSortBatchQueue = { viewModel.sortBatchQueueNaturally() },
+                            onClearBatchQueue = { viewModel.clearBatchQueue() },
+                            onSetShowBatchView = { viewModel.setShowBatchView(it) },
+                            onOpenBatchItemDetail = { viewModel.openBatchItemDetail(it) },
+                            onAutoInstallBatchToFolder = {
+                                if (state.hasStorageAccess) {
+                                    viewModel.openFileBrowser(FileBrowserMode.BATCH_GAME_DIR)
+                                } else {
+                                    viewModel.setStatus("Aktifkan izin akses semua file terlebih dahulu untuk instal batch ke folder game.")
+                                }
+                            },
+                            onDirectInstallBatchToSavedDir = { dir -> viewModel.installOivBatchToFolder(dir) },
                             modifier = Modifier.weight(1f)
                         )
                         AppTab.MANAGER -> DlcBackupManagerScreen(

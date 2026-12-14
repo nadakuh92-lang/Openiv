@@ -20,6 +20,44 @@ import javax.xml.transform.stream.StreamResult
 import javax.xml.xpath.XPathConstants
 import javax.xml.xpath.XPathFactory
 
+enum class OivModGroup(
+    val title: String,
+    val subtitle: String
+) {
+    LOADING_UI(
+        title = "Loading Screen, UI & Video",
+        subtitle = "Layar loading, minimap, menu frontend, & video intro"
+    ),
+    VEGETATION_WEATHER(
+        title = "Vegetasi, Alam & Cuaca",
+        subtitle = "Pohon, rumput, palem, awan, langit, air & cuaca"
+    ),
+    WORLD_PROPS(
+        title = "Bangunan, Properti & Peta",
+        subtitle = "Objek kota, toko/apartemen, lampu jalan (lodlights) & rel kereta"
+    ),
+    WEAPONS_VFX(
+        title = "Senjata, Ledakan & Efek",
+        subtitle = "Senjata, peluru, api, ledakan, partikel (ptfx) & kaca"
+    ),
+    PEDS_AI_SCENARIO(
+        title = "Ped, AI, Polisi & Scenario",
+        subtitle = "Karakter pejalan kaki, perilaku AI, combat, crime & scenario"
+    ),
+    VEHICLES(
+        title = "Kendaraan & Handling",
+        subtitle = "Data kendaraan, handling, variasi & tekstur mobil"
+    ),
+    AUDIO(
+        title = "Audio & Suara",
+        subtitle = "Bank suara (.awc), efek senjata/tabrakan & konfigurasi audio"
+    ),
+    DLC_TEXT_SYSTEM(
+        title = "DLC List, Bahasa & Sistem",
+        subtitle = "Daftar dlclist.xml, file terjemahan (.gxt2), & konten patch"
+    )
+}
+
 enum class OivOpCategory(
     val shortLabel: String,
     val title: String,
@@ -59,6 +97,7 @@ data class OivSubOp(
     val source: String?,
     val detail: String,
     val category: OivOpCategory,
+    val modGroup: OivModGroup,
     val isAndroidRisky: Boolean,
     val nestedPreviewPaths: List<String>,
     val element: Element
@@ -68,6 +107,7 @@ data class OivAddModFile(
     val source: String,
     val destination: String,
     val category: OivOpCategory = OivOpCategory.MODELS_WORLD,
+    val modGroup: OivModGroup = OivModGroup.WORLD_PROPS,
     val isAndroidRisky: Boolean = false
 )
 
@@ -157,6 +197,76 @@ object OivInstaller {
                 }
             }
         }
+    }
+
+    private fun classifyModGroup(
+        parentArchivePath: String,
+        itemPath: String,
+        tag: String,
+        nestedPaths: List<String> = emptyList()
+    ): OivModGroup {
+        val parentLo = parentArchivePath.replace('\\', '/').trim().lowercase()
+        val lo = itemPath.replace('\\', '/').trim().lowercase()
+        val combined = if (nestedPaths.isEmpty()) lo else "$lo ${nestedPaths.take(8).joinToString(" ").lowercase()}"
+
+        if (lo.contains("dlclist.xml") || lo.endsWith(".gxt2") || lo.contains("data/lang/") ||
+            lo.endsWith("content.xml") || lo.endsWith("setup2.xml") ||
+            (nestedPaths.isNotEmpty() && nestedPaths.all { it.lowercase().endsWith(".gxt2") })
+        ) {
+            return OivModGroup.DLC_TEXT_SYSTEM
+        }
+        if (parentLo.contains("audio/") || lo.contains("audio/") || lo.endsWith(".awc") || lo.endsWith(".rel")) {
+            return OivModGroup.AUDIO
+        }
+        if (lo.contains("loadingscreen") || lo.contains("scaleform") || lo.contains("frontend.") ||
+            lo.endsWith("graphics.ytd") || lo.endsWith(".bik") || lo.contains("movies/") ||
+            lo.contains("minimap") || lo.contains("hud")
+        ) {
+            return OivModGroup.LOADING_UI
+        }
+        if (lo.contains("vegetation") || lo.contains("procedural/") || lo.contains("v_proc1") ||
+            lo.contains("v_bush") || lo.contains("v_crops") || lo.contains("v_trees") ||
+            lo.contains("v_palm") || lo.contains("v_fanpalm") || lo.contains("cloudhats") ||
+            lo.contains("v_clouds") || lo.contains("skydome") || lo.contains("water.ytd") ||
+            lo.contains("water.xml") || lo.contains("fxweather") || lo.contains("weather") ||
+            lo.contains("timecycle")
+        ) {
+            return OivModGroup.VEGETATION_WEATHER
+        }
+        if (lo.contains("ped") || lo.contains("scenario") || lo.contains("combat") ||
+            lo.contains("crime") || lo.contains("dispatch") || lo.contains("relationship") ||
+            lo.contains("behaviour") || lo.contains("responsetasks") || lo.contains("servicetasks") ||
+            lo.contains("tacticalanalysis") || lo.contains("movementevents") || lo.contains("randomevents") ||
+            lo.contains("generalevents") || lo.contains("conditionalanims") || lo.contains("playerinfo") ||
+            lo.contains("physicstasks") || lo.contains("propsets")
+        ) {
+            return OivModGroup.PEDS_AI_SCENARIO
+        }
+        if (lo.contains("effects/") || lo.contains("vfx") || lo.contains("weapon") ||
+            lo.contains("explosion") || lo.contains("firefx") || lo.contains("ptfx") ||
+            lo.contains("decal") || lo.contains("damages.meta") || lo.contains("pickups.meta") ||
+            lo.contains("loadouts.meta") || lo.contains("breakableglass") || lo.contains("rope.ytd") ||
+            lo.contains("materials.dat") || lo.contains("procedural.meta")
+        ) {
+            return OivModGroup.WEAPONS_VFX
+        }
+        if (lo.contains("vehicle") || lo.contains("handling") || lo.contains("carcols") ||
+            lo.contains("carvariations") || lo.contains("vehshare")
+        ) {
+            return OivModGroup.VEHICLES
+        }
+        if (combined.contains("script_txds") || combined.contains("procobj") ||
+            combined.contains("lodlights") || combined.contains("train") ||
+            lo.contains("props/") || lo.contains("levels/") || lo.contains("dlcpacks/") ||
+            lo.contains("airport") || lo.contains("koreatown") || lo.contains("casino") ||
+            lo.endsWith(".ymap") || lo.endsWith(".ytyp")
+        ) {
+            return OivModGroup.WORLD_PROPS
+        }
+        if (parentLo.contains("update2") || tag == "xml" || tag == "text") {
+            return OivModGroup.DLC_TEXT_SYSTEM
+        }
+        return OivModGroup.WORLD_PROPS
     }
 
     private fun classifyPath(
@@ -255,7 +365,8 @@ object OivInstaller {
                             val dst = el.textContent.trim().replace('\\', '/').trimStart('/')
                             if (dst.isNotEmpty()) {
                                 val (cat, risky) = classifyPath(dst, "add")
-                                adds += OivAddModFile(src, dst, cat, risky)
+                                val group = classifyModGroup("", dst, "add")
+                                adds += OivAddModFile(src, dst, cat, group, risky)
                             }
                         }
                         "archive" -> {
@@ -278,6 +389,7 @@ object OivInstaller {
                                             ?: child.textContent.trim()
                                         val dst = child.textContent.trim().replace('\\', '/').trimStart('/')
                                         val (cat, risky) = classifyPath(dst, "add")
+                                        val group = classifyModGroup(path, dst, "add")
                                         OivSubOp(
                                             index = opIndex,
                                             tag = tag,
@@ -285,6 +397,7 @@ object OivInstaller {
                                             source = src,
                                             detail = if (src.equals(dst, ignoreCase = true)) "Salin file" else "Sumber: $src",
                                             category = cat,
+                                            modGroup = group,
                                             isAndroidRisky = risky,
                                             nestedPreviewPaths = emptyList(),
                                             element = child
@@ -299,6 +412,7 @@ object OivInstaller {
                                             nestedOps += child.getElementsByTagName(opTag).length
                                         }
                                         val (cat, risky) = classifyPath(nestedPath, "archive", nestedPreview)
+                                        val group = classifyModGroup(path, nestedPath, "archive", nestedPreview)
                                         OivSubOp(
                                             index = opIndex,
                                             tag = tag,
@@ -306,6 +420,7 @@ object OivInstaller {
                                             source = null,
                                             detail = "RPF bersarang ($nestedOps item)",
                                             category = cat,
+                                            modGroup = group,
                                             isAndroidRisky = risky,
                                             nestedPreviewPaths = nestedPreview,
                                             element = child
@@ -314,6 +429,7 @@ object OivInstaller {
                                     "xml" -> {
                                         val xmlPath = child.getAttribute("path").trim().replace('\\', '/')
                                         val (cat, risky) = classifyPath(xmlPath, "xml")
+                                        val group = classifyModGroup(path, xmlPath, "xml")
                                         OivSubOp(
                                             index = opIndex,
                                             tag = tag,
@@ -321,6 +437,7 @@ object OivInstaller {
                                             source = null,
                                             detail = "Patch XML",
                                             category = cat,
+                                            modGroup = group,
                                             isAndroidRisky = risky,
                                             nestedPreviewPaths = emptyList(),
                                             element = child
@@ -329,6 +446,7 @@ object OivInstaller {
                                     "text" -> {
                                         val txtPath = child.getAttribute("path").trim().replace('\\', '/')
                                         val (cat, risky) = classifyPath(txtPath, "text")
+                                        val group = classifyModGroup(path, txtPath, "text")
                                         OivSubOp(
                                             index = opIndex,
                                             tag = tag,
@@ -336,6 +454,7 @@ object OivInstaller {
                                             source = null,
                                             detail = "Edit teks",
                                             category = cat,
+                                            modGroup = group,
                                             isAndroidRisky = risky,
                                             nestedPreviewPaths = emptyList(),
                                             element = child
@@ -344,6 +463,7 @@ object OivInstaller {
                                     else -> {
                                         val delPath = child.textContent.trim().replace('\\', '/')
                                         val (cat, risky) = classifyPath(delPath, "delete")
+                                        val group = classifyModGroup(path, delPath, "delete")
                                         OivSubOp(
                                             index = opIndex,
                                             tag = tag,
@@ -351,6 +471,7 @@ object OivInstaller {
                                             source = null,
                                             detail = "Hapus file",
                                             category = cat,
+                                            modGroup = group,
                                             isAndroidRisky = risky,
                                             nestedPreviewPaths = emptyList(),
                                             element = child
@@ -902,6 +1023,10 @@ object OivInstaller {
                 var target = resolveGameRelative(gameRoot, rel, mustExist = true, aliasNew = false)
                 var made = false
                 if (target == null) {
+                    if (skipAndroidRiskyFiles && task.isUnusedPcArchive) {
+                        log("⏭️ Dilewati (arsip PC tidak dipakai di Android): ${task.path}")
+                        continue
+                    }
                     if (!isDlcCreationTask(rel, task.element)) {
                         log("⚠️ Tidak ditemukan di folder game: $rel")
                         continue
