@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">OpenIV Lite</string>
+    <string name="tab_rpf_explorer">RPF Explorer</string>
+    <string name="tab_oiv_installer">OIV Installer</string>
+    <string name="mode_edit">Mode Edit</string>
+    <string name="status_ready">Siap. Buka atau buat .RPF, buka .YTD, atau jalankan paket .OIV.</string>
+    <string name="action_open_rpf">Buka .RPF</string>
+    <string name="action_new_rpf">RPF Baru</string>
+    <string name="action_open_ytd">.YTD / 3D</string>
+    <string name="action_back">Kembali</string>
+    <string name="action_select_all">Semua</string>
+    <string name="action_extract">Ekstrak</string>
+    <string name="action_extract_all">Ekstrak Semua</string>
+    <string name="action_add_file">File</string>
+    <string name="action_new_folder">Folder</string>
+    <string name="action_delete">Hapus</string>
+    <string name="action_sync_parent">Simpan ke Induk</string>
+    <string name="action_repack">Repack</string>
+    <string name="action_save">Simpan</string>
+    <string name="action_replace">Ganti</string>
+    <string name="action_export">Ekspor</string>
+    <string name="action_close">Tutup</string>
+    <string name="empty_rpf_message">Belum ada arsip dibuka. Buka file .rpf dari penyimpanan atau buat arsip baru.</string>
+    <string name="empty_oiv_message">Pilih file .oiv untuk melihat isinya dan menginstalnya ke .rpf target.</string>
+    <string name="save_mode_direct">Simpan Langsung</string>
+    <string name="save_mode_export">Ekspor ZIP</string>
+    <string name="permission_banner_title">Izin Akses Semua File Diperlukan</string>
+    <string name="permission_banner_desc">Aktifkan izin akses semua file agar OpenIV Lite bisa menimpa .rpf langsung dan menginstal .oiv ke folder game.</string>
+    <string name="permission_grant_button">Aktifkan Izin</string>
+    <string name="action_browse_device">Penjelajah File HP</string>
+    <string name="action_pick_system">Pilih via Sistem (SAF)</string>
+    <string name="action_select_oiv">Pilih Paket .OIV</string>
+    <string name="action_export_mods_zip">File mods/ (.zip)</string>
+    <string name="action_auto_install">Pilih Folder Game &amp; Instal</string>
+</resources>

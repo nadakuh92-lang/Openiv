@@ -1,0 +1,8 @@
+{
+  "name": "OpenIV Lite",
+  "description": "Native Android RPF7 archive explorer, YTD/DDS texture viewer & editor, GXT2 localization editor, AWC audio tool, 3D YDR/YDD/YFT inspector, and OIV mod package installer.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
