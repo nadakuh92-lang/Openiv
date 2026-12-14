@@ -1,0 +1,92 @@
+﻿2026-12-14T06:54:13.8340541Z ##[group]Run gradle/actions/setup-gradle@v4
+2026-12-14T06:54:13.8340861Z with:
+2026-12-14T06:54:13.8341068Z   cache-disabled: false
+2026-12-14T06:54:13.8341303Z   cache-read-only: false
+2026-12-14T06:54:13.8341537Z   cache-write-only: false
+2026-12-14T06:54:13.8341785Z   cache-overwrite-existing: false
+2026-12-14T06:54:13.8342044Z   cache-cleanup: on-success
+2026-12-14T06:54:13.8342318Z   gradle-home-cache-includes: caches
+notifications
+
+2026-12-14T06:54:13.8342626Z   add-job-summary: always
+2026-12-14T06:54:13.8342881Z   add-job-summary-as-pr-comment: never
+2026-12-14T06:54:13.8343458Z   dependency-graph: disabled
+2026-12-14T06:54:13.8343756Z   dependency-graph-report-dir: dependency-graph-reports
+2026-12-14T06:54:13.8344140Z   dependency-graph-continue-on-failure: true
+2026-12-14T06:54:13.8344441Z   build-scan-publish: false
+2026-12-14T06:54:13.8344708Z   validate-wrappers: true
+2026-12-14T06:54:13.8344960Z   allow-snapshot-wrappers: false
+2026-12-14T06:54:13.8345227Z   gradle-home-cache-strict-match: false
+2026-12-14T06:54:13.8345562Z   workflow-job-context: null
+2026-12-14T06:54:13.8347889Z   github-token: ***
+2026-12-14T06:54:13.8348093Z env:
+2026-12-14T06:54:13.8348392Z   JAVA_HOME: /opt/hostedtoolcache/Java_Temurin-Hotspot_jdk/21.0.13-2/x64
+2026-12-14T06:54:13.8348903Z   JAVA_HOME_21_X64: /opt/hostedtoolcache/Java_Temurin-Hotspot_jdk/21.0.13-2/x64
+2026-12-14T06:54:13.8349294Z   ANDROID_HOME: /usr/local/lib/android/sdk
+2026-12-14T06:54:13.8349587Z   ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+2026-12-14T06:54:13.8349860Z ##[endgroup]
+2026-12-14T06:54:14.1705075Z Merged default JDK locations into /home/runner/.m2/toolchains.xml
+2026-12-14T06:54:14.1706838Z Preparing cache for cleanup.
+2026-12-14T06:54:14.1711638Z ##[group]Restore Gradle state from cache
+2026-12-14T06:54:14.4331286Z Cache hit for restore-key: gradle-home-v1|Linux-X64|build[620c74083efa5b88ef904c2356f72d31]-29879dd4a7f78842b34f9c9964f6dfb9b8c94379
+2026-12-14T06:54:15.4939134Z Received 1356928 of 1356928 (100.0%), 1.7 MBs/sec
+2026-12-14T06:54:15.4940969Z Cache Size: ~1 MB (1356928 B)
+2026-12-14T06:54:15.5038739Z [command]/usr/bin/tar -xf /home/runner/work/_temp/7df4f826-35ed-44b4-ab4d-3791084b9411/cache.tzst -P -C /home/runner/work/Openiv/Openiv --use-compress-program unzstd
+2026-12-14T06:54:15.5568737Z Cache restored successfully
+2026-12-14T06:54:15.5573566Z Restored cache entry with key gradle-home-v1|Linux-X64|build[620c74083efa5b88ef904c2356f72d31]-39cfdad1c758e9f778ca6731cd764d86867e2892 to /home/runner/.gradle/caches,/home/runner/.gradle/notifications,/home/runner/.gradle/.setup-gradle in 1385ms
+2026-12-14T06:54:15.8126028Z Cache hit for: gradle-dependencies-v1-b3b7201e39b85f552e50560c16d9c262
+2026-12-14T06:54:15.8159224Z Cache hit for: gradle-generated-gradle-jars-v1-cb4b032a7d08b9bf1e84e9eacaebcc29
+2026-12-14T06:54:15.8164460Z Cache hit for: gradle-instrumented-jars-v1-5707ed71ae5c0bb574c40aff90befda3
+2026-12-14T06:54:15.8206908Z Cache hit for: gradle-transforms-v1-385bf8380de0f8b7935645f1f5f18ad0
+2026-12-14T06:54:15.8230811Z Cache hit for: gradle-kotlin-dsl-v1-9b3384e76b47c5af33cac8975eebcbde
+2026-12-14T06:54:15.8236471Z Cache hit for: gradle-wrapper-zips-v1-8c0de4c6bda6041d6e054bf825a89c98
+2026-12-14T06:54:15.8270148Z Cache hit for: gradle-groovy-dsl-v1-00a17d0d9f24bc07a7b2e14c016d2d21
+2026-12-14T06:54:16.4141669Z Received 245946 of 245946 (100.0%), 0.8 MBs/sec
+2026-12-14T06:54:16.4142535Z Cache Size: ~0 MB (245946 B)
+2026-12-14T06:54:16.4161269Z [command]/usr/bin/tar -xf /home/runner/work/_temp/b1424049-f6e0-47ff-99e3-20f9496fe378/cache.tzst -P -C /home/runner/work/Openiv/Openiv --use-compress-program unzstd
+2026-12-14T06:54:16.4385972Z Cache restored successfully
+2026-12-14T06:54:16.4391984Z Restored cache entry with key gradle-groovy-dsl-v1-00a17d0d9f24bc07a7b2e14c016d2d21 to /home/runner/.gradle/caches/*/groovy-dsl/*/ in 880ms
+2026-12-14T06:54:16.5043789Z Received 72093 of 72093 (100.0%), 0.2 MBs/sec
+2026-12-14T06:54:16.5044507Z Cache Size: ~0 MB (72093 B)
+2026-12-14T06:54:16.5067326Z [command]/usr/bin/tar -xf /home/runner/work/_temp/c5de6127-de5c-4876-9521-4cad03039512/cache.tzst -P -C /home/runner/work/Openiv/Openiv --use-compress-program unzstd
+2026-12-14T06:54:16.5242071Z Cache restored successfully
+2026-12-14T06:54:16.5243658Z Restored cache entry with key gradle-kotlin-dsl-v1-9b3384e76b47c5af33cac8975eebcbde to /home/runner/.gradle/caches/*/kotlin-dsl/accessors/*/,/home/runner/.gradle/caches/*/kotlin-dsl/scripts/*/ in 965ms
+2026-12-14T06:54:16.5455949Z Received 150340 of 150340 (100.0%), 0.3 MBs/sec
+2026-12-14T06:54:16.5456597Z Cache Size: ~0 MB (150340 B)
+2026-12-14T06:54:16.5478093Z [command]/usr/bin/tar -xf /home/runner/work/_temp/72e3201c-7030-4ff2-87b4-fc39b3913449/cache.tzst -P -C /home/runner/work/Openiv/Openiv --use-compress-program unzstd
+2026-12-14T06:54:16.5602400Z Cache restored successfully
+2026-12-14T06:54:16.5604737Z Restored cache entry with key gradle-instrumented-jars-v1-5707ed71ae5c0bb574c40aff90befda3 to /home/runner/.gradle/caches/jars-*/*/ in 1002ms
+2026-12-14T06:54:17.0669122Z Received 33554432 of 41993404 (79.9%), 32.0 MBs/sec
+2026-12-14T06:54:17.0874367Z Received 29360128 of 241571976 (12.2%), 27.9 MBs/sec
+2026-12-14T06:54:17.1056797Z Received 20971520 of 136352577 (15.4%), 20.0 MBs/sec
+2026-12-14T06:54:17.1159154Z Received 12582912 of 321278803 (3.9%), 12.0 MBs/sec
+2026-12-14T06:54:17.2170531Z Received 41993404 of 41993404 (100.0%), 34.8 MBs/sec
+2026-12-14T06:54:17.2173754Z Cache Size: ~40 MB (41993404 B)
+2026-12-14T06:54:17.3197505Z [command]/usr/bin/tar -xf /home/runner/work/_temp/eaa81f87-c615-4704-80b5-1410d22a0afe/cache.tzst -P -C /home/runner/work/Openiv/Openiv --use-compress-program unzstd
+2026-12-14T06:54:17.6449245Z Cache restored successfully
+2026-12-14T06:54:17.6559085Z Restored cache entry with key gradle-generated-gradle-jars-v1-cb4b032a7d08b9bf1e84e9eacaebcc29 to /home/runner/.gradle/caches/9.3.1/generated-gradle-jars/gradle-api-9.3.1.jar in 2098ms
+2026-12-14T06:54:18.0839696Z Received 138412032 of 241571976 (57.3%), 66.0 MBs/sec
+2026-12-14T06:54:18.1073431Z Received 134217728 of 136352577 (98.4%), 63.9 MBs/sec
+2026-12-14T06:54:18.1156252Z Received 121634816 of 321278803 (37.9%), 58.0 MBs/sec
+2026-12-14T06:54:18.1200661Z Received 136352577 of 136352577 (100.0%), 64.6 MBs/sec
+2026-12-14T06:54:18.1203787Z Cache Size: ~130 MB (136352577 B)
+2026-12-14T06:54:18.1454811Z [command]/usr/bin/tar -xf /home/runner/work/_temp/2c607d37-ee32-4c4c-bdeb-7400c33a2f91/cache.tzst -P -C /home/runner/work/Openiv/Openiv --use-compress-program unzstd
+2026-12-14T06:54:18.3670029Z Cache restored successfully
+2026-12-14T06:54:18.3729230Z Restored cache entry with key gradle-wrapper-zips-v1-8c0de4c6bda6041d6e054bf825a89c98 to /home/runner/.gradle/wrapper/dists/gradle-9.3.1-bin/23ovyewtku6u96viwx3xl3oks in 2814ms
+2026-12-14T06:54:18.8341274Z Received 241571976 of 241571976 (100.0%), 83.7 MBs/sec
+2026-12-14T06:54:18.8343682Z Cache Size: ~230 MB (241571976 B)
+2026-12-14T06:54:18.8645317Z [command]/usr/bin/tar -xf /home/runner/work/_temp/a048f891-6a8e-46fe-a2d5-bd0b9a7bc251/cache.tzst -P -C /home/runner/work/Openiv/Openiv --use-compress-program unzstd
+2026-12-14T06:54:19.1165631Z Received 222298112 of 321278803 (69.2%), 70.6 MBs/sec
+2026-12-14T06:54:20.1159978Z Received 317084499 of 321278803 (98.7%), 75.6 MBs/sec
+2026-12-14T06:54:20.1767999Z Received 321278803 of 321278803 (100.0%), 75.4 MBs/sec
+2026-12-14T06:54:20.1834099Z Cache Size: ~306 MB (321278803 B)
+2026-12-14T06:54:20.1984563Z [command]/usr/bin/tar -xf /home/runner/work/_temp/25b5eb59-ab68-4748-9245-b9e8ef6463ab/cache.tzst -P -C /home/runner/work/Openiv/Openiv --use-compress-program unzstd
+2026-12-14T06:54:20.4324714Z Cache restored successfully
+2026-12-14T06:54:20.4422171Z Restored cache entry with key gradle-transforms-v1-385bf8380de0f8b7935645f1f5f18ad0 to /home/runner/.gradle/caches/transforms-4/*/,/home/runner/.gradle/caches/*/transforms/*/ in 4882ms
+2026-12-14T06:54:20.7684959Z Cache restored successfully
+2026-12-14T06:54:20.7778835Z Restored cache entry with key gradle-dependencies-v1-b3b7201e39b85f552e50560c16d9c262 to /home/runner/.gradle/caches/modules-*/files-*/*/*/*/* in 5219ms
+2026-12-14T06:54:20.8111368Z ##[endgroup]
+2026-12-14T06:54:20.8193217Z ##[group]All Gradle Wrapper jars are valid
+2026-12-14T06:54:20.8194142Z ✓ Found known Gradle Wrapper JAR files:
+2026-12-14T06:54:20.8194708Z   b3a875ddc1f044746e1b1a55f645584505f4a10438c1afea9f15e92a7c42ec13 gradle/wrapper/gradle-wrapper.jar
+2026-12-14T06:54:20.8195392Z ##[endgroup]

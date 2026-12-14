@@ -26,9 +26,18 @@ jobs:
             "$SDKMANAGER" --sdk_root="$SDK_DIR" "platforms;android-36" "build-tools;36.0.0" || true
           fi
       - uses: gradle/actions/setup-gradle@v4
-      - name: Prepare debug keystore & gradlew
+      - name: Ensure fonts, keystore & gradlew
         run: |
           chmod +x gradlew
+          mkdir -p app/src/main/res/font
+          if [ ! -s app/src/main/res/font/inter.ttf ]; then
+            curl -fsSL "https://github.com/google/fonts/raw/main/ofl/inter/Inter%5Bopsz%2Cwght%5D.ttf" -o /tmp/inter.ttf && mv /tmp/inter.ttf app/src/main/res/font/inter.ttf || \
+            cp "$(find /usr/share/fonts -type f -name '*.ttf' | head -n 1)" app/src/main/res/font/inter.ttf
+          fi
+          if [ ! -s app/src/main/res/font/jetbrains_mono.ttf ]; then
+            curl -fsSL "https://github.com/JetBrains/JetBrainsMono/raw/v2.304/fonts/ttf/JetBrainsMono-Regular.ttf" -o /tmp/jetbrains_mono.ttf && mv /tmp/jetbrains_mono.ttf app/src/main/res/font/jetbrains_mono.ttf || \
+            cp "$(find /usr/share/fonts -type f -name '*.ttf' | head -n 1)" app/src/main/res/font/jetbrains_mono.ttf
+          fi
           if [ ! -f debug.keystore ]; then
             if [ -f debug.keystore.base64 ]; then
               base64 -d debug.keystore.base64 > debug.keystore
