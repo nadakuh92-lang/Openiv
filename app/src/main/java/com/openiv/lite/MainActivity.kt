@@ -392,6 +392,10 @@ fun OpenIvRoot(
                             },
                             onCreateNewRpfForTask = { viewModel.buildNewRpfFromOivTask(it) },
                             onExportAddFile = { viewModel.exportOivAddFile(it) },
+                            onToggleSelectTask = { viewModel.toggleOivTaskSelection(it) },
+                            onToggleSelectAdd = { viewModel.toggleOivAddSelection(it) },
+                            onSelectAllOivItems = { viewModel.setOivSelectAll(it) },
+                            onToggleSkipAndroidRisky = { viewModel.setOivSkipAndroidRisky(it) },
                             onAutoInstallToGameFolder = {
                                 if (state.hasStorageAccess) {
                                     viewModel.openFileBrowser(FileBrowserMode.GAME_DIR)

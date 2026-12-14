@@ -312,12 +312,21 @@ object OivInstaller {
         return sw.toString()
     }
 
+    private fun isAndroidRiskyPath(path: String): Boolean {
+        val lo = path.trim().lowercase()
+        return lo.endsWith(".ymt") ||
+            lo.endsWith(".bik") ||
+            lo.endsWith(".rel") ||
+            lo.endsWith("scaleform_platform_pc.rpf")
+    }
+
     fun runOps(
         layer: RpfLayer,
         el: Element,
         zip: ZipFile,
         keyStore: KeyStoreManager,
         zipIndex: ZipEntryIndex = ZipEntryIndex(zip),
+        skipAndroidRiskyFiles: Boolean = false,
         log: (String) -> Unit
     ) {
         val children = el.childNodes
@@ -328,6 +337,10 @@ object OivInstaller {
                     val src = op.getAttribute("source").trim().takeIf { it.isNotBlank() }
                         ?: op.textContent.trim()
                     val dst = op.textContent.trim().replace('\\', '/').trimStart('/')
+                    if (skipAndroidRiskyFiles && isAndroidRiskyPath(dst)) {
+                        log("⏭️ Dilewati (Mode Aman Android): $dst")
+                        continue
+                    }
                     val ze = zipIndex.find(src)
                     if (ze == null) {
                         log("⚠️ Sumber tidak ada: $src")
@@ -428,6 +441,10 @@ object OivInstaller {
                 }
                 "archive" -> {
                     val p = op.getAttribute("path")
+                    if (skipAndroidRiskyFiles && isAndroidRiskyPath(p)) {
+                        log("⏭️ Dilewati (Mode Aman Android): $p")
+                        continue
+                    }
                     val (_, entry) = findAt(layer.archive.root, p)
                     val parts = p.replace('\\', '/').split('/').filter { it.isNotEmpty() }
                     val name = parts.lastOrNull() ?: "archive.rpf"
@@ -440,7 +457,7 @@ object OivInstaller {
                         val nestedOutTmp = File.createTempFile("oiv_nest_new_", ".rpf")
                         val nestedLayer = RpfLayer(Rpf7Engine.createEmpty(name))
                         try {
-                            runOps(nestedLayer, op, zip, keyStore, zipIndex, log)
+                            runOps(nestedLayer, op, zip, keyStore, zipIndex, skipAndroidRiskyFiles, log)
                             Rpf7Engine.rebuildToFile(nestedLayer, nestedOutTmp, keyStore)
                         } catch (t: Throwable) {
                             nestedOutTmp.delete()
@@ -464,7 +481,7 @@ object OivInstaller {
                             val nestedArch = Rpf7Engine.parseRpf(FileByteSource(nestedInTmp), name, keyStore)
                             val nestedLayer = RpfLayer(nestedArch, fileHandle = nestedInTmp)
                             try {
-                                runOps(nestedLayer, op, zip, keyStore, zipIndex, log)
+                                runOps(nestedLayer, op, zip, keyStore, zipIndex, skipAndroidRiskyFiles, log)
                                 Rpf7Engine.rebuildToFile(nestedLayer, nestedOutTmp, keyStore)
                             } finally {
                                 nestedLayer.cleanupTempFiles()
@@ -623,15 +640,25 @@ object OivInstaller {
         pkg: OivPackage,
         gameRoot: File,
         keyStore: KeyStoreManager,
+        selectedTaskIndices: Set<Int>? = null,
+        selectedAddIndices: Set<Int>? = null,
+        skipAndroidRiskyFiles: Boolean = false,
         log: (String) -> Unit
     ): Int {
         var ok = 0
         val useAndroidAlias = prefersAndroidAlias(gameRoot)
         log("▶ Folder game: ${gameRoot.absolutePath}")
+        if (skipAndroidRiskyFiles) {
+            log("🛡️ Mode Aman Android aktif: melewati .ymt, .bik, .rel, & scaleform_platform_pc.rpf")
+        }
 
         ZipFile(pkg.oivFile).use { zip ->
             val zipIndex = ZipEntryIndex(zip)
-            for (task in pkg.archiveTasks) {
+            for ((taskIdx, task) in pkg.archiveTasks.withIndex()) {
+                if (selectedTaskIndices != null && taskIdx !in selectedTaskIndices) {
+                    log("⏭️ Dilewati (tidak dicentang): ${task.path}")
+                    continue
+                }
                 val rel = task.path.replace('\\', '/').trimStart('/')
                 var target = resolveGameRelative(gameRoot, rel, mustExist = true, aliasNew = false)
                 var made = false
@@ -656,7 +683,7 @@ object OivInstaller {
                         log("✨ Membuat RPF baru: $tail")
                         val layer = RpfLayer(Rpf7Engine.createEmpty(target.name))
                         try {
-                            runOps(layer, task.element, zip, keyStore, zipIndex, log)
+                            runOps(layer, task.element, zip, keyStore, zipIndex, skipAndroidRiskyFiles, log)
                             log("⏳ Membangun RPF...")
                             DeviceStorage.atomicWriteFile(target) { tmp ->
                                 Rpf7Engine.rebuildToFile(layer, tmp, keyStore)
@@ -674,7 +701,7 @@ object OivInstaller {
                         }
                         val layer = RpfLayer(arch, fileHandle = target)
                         try {
-                            runOps(layer, task.element, zip, keyStore, zipIndex, log)
+                            runOps(layer, task.element, zip, keyStore, zipIndex, skipAndroidRiskyFiles, log)
                             log("⏳ Membangun ulang RPF...")
                             val bak = File(target.parentFile, "${target.name}.bak")
                             if (DeviceStorage.copyBackupOnce(target, bak)) {
@@ -696,13 +723,21 @@ object OivInstaller {
                 }
             }
 
-            for (a in pkg.modsAdds) {
+            for ((addIdx, a) in pkg.modsAdds.withIndex()) {
+                if (selectedAddIndices != null && addIdx !in selectedAddIndices) {
+                    log("⏭️ Dilewati (tidak dicentang): ${a.destination}")
+                    continue
+                }
                 val ze = zipIndex.find(a.source)
                 if (ze == null) {
                     log("⚠️ Sumber tidak ada: ${a.source}")
                     continue
                 }
                 val dstClean = a.destination.replace('\\', '/').trimStart('/')
+                if (skipAndroidRiskyFiles && isAndroidRiskyPath(dstClean)) {
+                    log("⏭️ Dilewati (Mode Aman Android): $dstClean")
+                    continue
+                }
                 val target = resolveGameRelative(gameRoot, dstClean, mustExist = false, aliasNew = useAndroidAlias) ?: continue
                 val tail = target.absolutePath.removePrefix(gameRoot.absolutePath.trimEnd('/') + "/")
                 if (!tail.equals(dstClean, ignoreCase = true)) {

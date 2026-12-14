@@ -125,6 +125,9 @@ data class OpenIvUiState(
     val fileBrowserPath: File = DeviceStorage.defaultRootDir(),
     val fileBrowserItems: List<File> = emptyList(),
     val oivPackage: OivPackage? = null,
+    val oivSelectedTasks: Set<Int> = emptySet(),
+    val oivSelectedAdds: Set<Int> = emptySet(),
+    val oivSkipAndroidRisky: Boolean = false,
     val oivLog: String = "Log instalasi: siap.",
     val managerGameRoot: File? = null,
     val managerUpdateRpf: File? = null,
@@ -1347,6 +1350,8 @@ class OpenIvViewModel(application: Application) : AndroidViewModel(application) 
                     it.copy(
                         isBusy = false,
                         oivPackage = pkg,
+                        oivSelectedTasks = pkg.archiveTasks.indices.toSet(),
+                        oivSelectedAdds = pkg.modsAdds.indices.toSet(),
                         oivLog = "Log instalasi: paket '${pkg.name}' siap (${pkg.entryNames.size} file).",
                         statusMessage = "OIV '${pkg.name}' siap."
                     )
@@ -1355,6 +1360,36 @@ class OpenIvViewModel(application: Application) : AndroidViewModel(application) 
                 _uiState.update { it.copy(isBusy = false, statusMessage = "❌ Gagal membaca OIV: ${err.message}") }
             }
         }
+    }
+
+    fun toggleOivTaskSelection(index: Int) {
+        _uiState.update { st ->
+            val next = st.oivSelectedTasks.toMutableSet()
+            if (!next.add(index)) next.remove(index)
+            st.copy(oivSelectedTasks = next)
+        }
+    }
+
+    fun toggleOivAddSelection(index: Int) {
+        _uiState.update { st ->
+            val next = st.oivSelectedAdds.toMutableSet()
+            if (!next.add(index)) next.remove(index)
+            st.copy(oivSelectedAdds = next)
+        }
+    }
+
+    fun setOivSelectAll(selected: Boolean) {
+        val pkg = _uiState.value.oivPackage ?: return
+        _uiState.update {
+            it.copy(
+                oivSelectedTasks = if (selected) pkg.archiveTasks.indices.toSet() else emptySet(),
+                oivSelectedAdds = if (selected) pkg.modsAdds.indices.toSet() else emptySet()
+            )
+        }
+    }
+
+    fun setOivSkipAndroidRisky(skip: Boolean) {
+        _uiState.update { it.copy(oivSkipAndroidRisky = skip) }
     }
 
     fun exportOivModsZip() {
@@ -1586,26 +1621,37 @@ class OpenIvViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun installOivToFolder(gameRoot: File) {
-        val pkg = _uiState.value.oivPackage ?: return
+        val st = _uiState.value
+        val pkg = st.oivPackage ?: return
+        val selTasks = st.oivSelectedTasks
+        val selAdds = st.oivSelectedAdds
+        val skipRisky = st.oivSkipAndroidRisky
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true, oivLog = "▶ Memulai instalasi ke ${gameRoot.absolutePath}...") }
             val res = withContext(Dispatchers.IO) {
                 runCatching {
-                    OivInstaller.installToGameFolder(pkg, gameRoot, keyStore) { line ->
-                        _uiState.update { st -> st.copy(oivLog = appendOivLog(st.oivLog, line)) }
+                    OivInstaller.installToGameFolder(
+                        pkg = pkg,
+                        gameRoot = gameRoot,
+                        keyStore = keyStore,
+                        selectedTaskIndices = selTasks,
+                        selectedAddIndices = selAdds,
+                        skipAndroidRiskyFiles = skipRisky
+                    ) { line ->
+                        _uiState.update { cur -> cur.copy(oivLog = appendOivLog(cur.oivLog, line)) }
                     }
                 }
             }
-            _uiState.update { st ->
-                st.copy(
+            _uiState.update { cur ->
+                cur.copy(
                     isBusy = false,
                     statusMessage = res.fold(
                         onSuccess = { "Instalasi ke folder game selesai." },
                         onFailure = { e -> "❌ Instalasi gagal: ${e.message ?: e.javaClass.simpleName}" }
                     ),
                     oivLog = res.fold(
-                        onSuccess = { st.oivLog },
-                        onFailure = { e -> appendOivLog(st.oivLog, "❌ Gagal: ${e.message ?: e.javaClass.simpleName}") }
+                        onSuccess = { cur.oivLog },
+                        onFailure = { e -> appendOivLog(cur.oivLog, "❌ Gagal: ${e.message ?: e.javaClass.simpleName}") }
                     )
                 )
             }

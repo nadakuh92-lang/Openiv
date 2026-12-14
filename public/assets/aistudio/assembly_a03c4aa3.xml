@@ -1,0 +1,598 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<package version="2.1" id="{8956143f-683d-4c69-a5d7-250b0e6bbdd6}" target="Five">
+    <metadata>
+        <name>5Real_Part_18of22</name>
+        <version>
+            <major>7</major>
+            <minor>6</minor>
+            <tag>Beta</tag>
+        </version>
+        <author>
+            <displayName>AdnrStudio®</displayName>
+            <actionLink>http://adnr.studio/</actionLink>
+            <web>https://gtareal.club/</web>
+            <facebook>Adnr.Studio</facebook>
+        </author>
+        <description footerLink="https://www.youtube.com/channel/UCd-rquMD8c7ius2RyM2Ta_Q?sub_confirmation=1" footerLinkTitle="Showcase and gameplay videos"><![CDATA[First Revolutionary GTA V mod pack helping you change whole world of Los Santos, San Andreas into Los Angeles, California.]]></description>
+    </metadata>
+    <colors>
+        <headerBackground useBlackTextColor="False">$FF833757</headerBackground>
+        <iconBackground>$FFFFFFFF</iconBackground>
+    </colors>
+    <content>
+        <add source="weapons\dlc.rpf">update\x64\dlcpacks\5Real_Weapons\dlc.rpf</add>
+        <archive path="update\update.rpf" createIfNotExist="True" type="RPF7">
+            <xml path="common\data\dlclist.xml"><add xpath="/SMandatoryPacksData/Paths"><Item>dlcpacks:/5Real_Weapons/</Item></add></xml>
+        </archive>
+        <add source="peds\dlc.rpf">update\x64\dlcpacks\Real_Peds\dlc.rpf</add>
+        <archive path="update\update.rpf" createIfNotExist="True" type="RPF7">
+            <xml path="common\data\dlclist.xml"><add xpath="/SMandatoryPacksData/Paths"><Item>dlcpacks:/Real_Peds/</Item></add></xml>
+        </archive>
+        <archive path="x64\audio\sfx\RESIDENT.rpf" createIfNotExist="True" type="RPF7">
+            <add source="collision.awc">collision.awc</add>
+            <add source="collisions.awc">collisions.awc</add>
+            <add source="explosions.awc">explosions.awc</add>
+            <add source="melee.awc">melee.awc</add>
+            <add source="weapons.awc">weapons.awc</add>
+        </archive>
+        <archive path="x64\audio\sfx\WEAPONS_PLAYER.rpf" createIfNotExist="True" type="RPF7">
+            <add source="lmg_combat.awc">lmg_combat.awc</add>
+            <add source="lmg_mg_player.awc">lmg_mg_player.awc</add>
+            <add source="mgn_sml_am83_vera.awc">mgn_sml_am83_vera.awc</add>
+            <add source="mgn_sml_am83_verb.awc">mgn_sml_am83_verb.awc</add>
+            <add source="mgn_sml_sc__l.awc">mgn_sml_sc__l.awc</add>
+            <add source="ptl_50cal.awc">ptl_50cal.awc</add>
+            <add source="ptl_combat.awc">ptl_combat.awc</add>
+            <add source="ptl_pistol.awc">ptl_pistol.awc</add>
+            <add source="ptl_px4.awc">ptl_px4.awc</add>
+            <add source="ptl_rubber.awc">ptl_rubber.awc</add>
+            <add source="sht_bullpup.awc">sht_bullpup.awc</add>
+            <add source="sht_pump.awc">sht_pump.awc</add>
+            <add source="smg_micro.awc">smg_micro.awc</add>
+            <add source="smg_smg.awc">smg_smg.awc</add>
+            <add source="snp_heavy.awc">snp_heavy.awc</add>
+            <add source="snp_rifle.awc">snp_rifle.awc</add>
+            <add source="spl_grenade_player.awc">spl_grenade_player.awc</add>
+            <add source="spl_minigun_player.awc">spl_minigun_player.awc</add>
+            <add source="spl_prog_ar_player.awc">spl_prog_ar_player.awc</add>
+            <add source="spl_railgun.awc">spl_railgun.awc</add>
+            <add source="spl_rpg_player.awc">spl_rpg_player.awc</add>
+            <add source="spl_tank_player.awc">spl_tank_player.awc</add>
+        </archive>
+        <archive path="common.rpf" createIfNotExist="True" type="RPF7">
+            <add source="behaviours.xml">data\naturalmotion\behaviours.xml</add>
+            <add source="crimeinformation.meta">data\ai\crimeinformation.meta</add>
+            <add source="crimes.meta">data\ai\crimes.meta</add>
+            <add source="firefx.dat">data\effects\firefx.dat</add>
+            <add source="pedaccuracy.meta">data\ai\pedaccuracy.meta</add>
+            <add source="pedbrawlingstyle.meta">data\pedbrawlingstyle.meta</add>
+            <add source="pedhealth.meta">data\pedhealth.meta</add>
+            <add source="pedperception.meta">data\pedperception.meta</add>
+            <add source="relationships.dat">data\relationships.dat</add>
+            <add source="traintracks.xml">data\levels\gta5\traintracks.xml</add>
+        </archive>
+        <archive path="update\update2.rpf" createIfNotExist="True" type="RPF7">
+            <archive path="x64\data\lang\american_rel.rpf" createIfNotExist="True" type="RPF7">
+                <add source="global.gxt2">global.gxt2</add>
+                <add source="fam4aud.gxt2">fam4aud.gxt2</add>
+                <add source="family4.gxt2">family4.gxt2</add>
+                <add source="mod_mnu.gxt2">mod_mnu.gxt2</add>
+            </archive>
+            <archive path="x64\data\lang\portuguese_rel.rpf" createIfNotExist="True" type="RPF7">
+                <add source="portg\global.gxt2">global.gxt2</add>
+                <add source="portg\mod_mnu.gxt2">mod_mnu.gxt2</add>
+            </archive>
+        </archive>
+        <archive path="update\x64\dlcpacks\mpheist\dlc.rpf" createIfNotExist="True" type="RPF7">
+            <archive path="x64\data\lang\americandlc.rpf" createIfNotExist="False" type="RPF7">
+                <add source="mpheist\global.gxt2">global.gxt2</add>
+            </archive>
+        </archive>
+        <archive path="update\update.rpf" createIfNotExist="True" type="RPF7">
+            <add source="ambientpedmodelsets.meta">common\data\ai\ambientpedmodelsets.meta</add>
+            <add source="combatbehaviour.meta">common\data\ai\combatbehaviour.meta</add>
+            <add source="combattasks.ymt">x64\data\tune\combattasks.ymt</add>
+            <add source="conditionalanims.meta">common\data\ai\conditionalanims.meta</add>
+            <add source="damages.meta">common\data\action\damages.meta</add>
+            <add source="decals.dat">common\data\effects\decals.dat</add>
+            <add source="dispatch.meta">common\data\dispatch.meta</add>
+            <add source="explosion.ymt">x64\data\metadata\explosion.ymt</add>
+            <add source="explosionfx.dat">common\data\effects\explosionfx.dat</add>
+            <add source="frontend.xml">common\data\ui\frontend.xml</add>
+            <add source="frontend.ytd">x64\textures\frontend.ytd</add>
+            <add source="fxdecal.ytd">x64\textures\fxdecal.ytd</add>
+            <add source="game.dat151.rel">x64\audio\config\game.dat151.rel</add>
+            <add source="generalevents.ymt">x64\data\tune\generalevents.ymt</add>
+            <add source="graphics.ytd">x64\textures\graphics.ytd</add>
+            <add source="loadouts.meta">common\data\ai\loadouts.meta</add>
+            <add source="materials.dat">common\data\materials\materials.dat</add>
+            <add source="pedpersonality.ymt">x64\data\metadata\pedpersonality.ymt</add>
+            <add source="peds.ymt">x64\data\peds.ymt</add>
+            <add source="physicstasks.ymt">x64\data\tune\physicstasks.ymt</add>
+            <add source="pickups.meta">common\data\pickups.meta</add>
+            <add source="playerinfo.ymt">x64\data\tune\playerinfo.ymt</add>
+            <add source="procedural.meta">common\data\materials\procedural.meta</add>
+            <add source="propsets.meta">common\data\ai\propsets.meta</add>
+            <add source="rockstar_logos.bik">x64\movies\rockstar_logos.bik</add>
+            <add source="scenarios.meta">common\data\ai\scenarios.meta</add>
+            <add source="vfxvehicleinfo.ymt">x64\data\effects\vfxvehicleinfo.ymt</add>
+            <add source="weaponanimations.meta">common\data\ai\weaponanimations.meta</add>
+            <add source="weaponfx.dat">common\data\effects\weaponfx.dat</add>
+            <add source="weapons.meta">common\data\ai\weapons.meta</add>
+            <add source="wheelfx.dat">common\data\effects\wheelfx.dat</add>
+            <add source="lodlights.rpf">x64\levels\gta5\lodlights.rpf</add>
+            <add source="trains.xml">common\data\levels\gta5\trains.xml</add>
+            <add source="alamo_sea.ymt">x64\levels\gta5\scenario\alamo_sea.ymt</add>
+            <add source="alta.ymt">x64\levels\gta5\scenario\alta.ymt</add>
+            <add source="banning.ymt">x64\levels\gta5\scenario\banning.ymt</add>
+            <add source="braddock_tunnel.ymt">x64\levels\gta5\scenario\braddock_tunnel.ymt</add>
+            <add source="burton.ymt">x64\levels\gta5\scenario\burton.ymt</add>
+            <add source="chamberlain_hills.ymt">x64\levels\gta5\scenario\chamberlain_hills.ymt</add>
+            <add source="chumash.ymt">x64\levels\gta5\scenario\chumash.ymt</add>
+            <add source="cluckin_bell.ymt">x64\levels\gta5\scenario\cluckin_bell.ymt</add>
+            <add source="countryside_ne.ymt">x64\levels\gta5\scenario\countryside_ne.ymt</add>
+            <add source="countryside_sw.ymt">x64\levels\gta5\scenario\countryside_sw.ymt</add>
+            <add source="davis.ymt">x64\levels\gta5\scenario\davis.ymt</add>
+            <add source="davis_megamall.ymt">x64\levels\gta5\scenario\davis_megamall.ymt</add>
+            <add source="del_perro.ymt">x64\levels\gta5\scenario\del_perro.ymt</add>
+            <add source="del_perro_carpark.ymt">x64\levels\gta5\scenario\del_perro_carpark.ymt</add>
+            <add source="del_perro_metro.ymt">x64\levels\gta5\scenario\del_perro_metro.ymt</add>
+            <add source="del_perro_shops.ymt">x64\levels\gta5\scenario\del_perro_shops.ymt</add>
+            <add source="downtown.ymt">x64\levels\gta5\scenario\downtown.ymt</add>
+            <add source="downtown_construction_site.ymt">x64\levels\gta5\scenario\downtown_construction_site.ymt</add>
+            <add source="downtown_vinewood.ymt">x64\levels\gta5\scenario\downtown_vinewood.ymt</add>
+            <add source="east_los_santos.ymt">x64\levels\gta5\scenario\east_los_santos.ymt</add>
+            <add source="east_ls_hills.ymt">x64\levels\gta5\scenario\east_ls_hills.ymt</add>
+            <add source="east_vinewood.ymt">x64\levels\gta5\scenario\east_vinewood.ymt</add>
+            <add source="eclipse.ymt">x64\levels\gta5\scenario\eclipse.ymt</add>
+            <add source="el_burro_heights.ymt">x64\levels\gta5\scenario\el_burro_heights.ymt</add>
+            <add source="elysian_island.ymt">x64\levels\gta5\scenario\elysian_island.ymt</add>
+            <add source="government_facility.ymt">x64\levels\gta5\scenario\government_facility.ymt</add>
+            <add source="grapeseed.ymt">x64\levels\gta5\scenario\grapeseed.ymt</add>
+            <add source="great_ocean_highway.ymt">x64\levels\gta5\scenario\great_ocean_highway.ymt</add>
+            <add source="harmony.ymt">x64\levels\gta5\scenario\harmony.ymt</add>
+            <add source="hawick.ymt">x64\levels\gta5\scenario\hawick.ymt</add>
+            <add source="hookies_diner.ymt">x64\levels\gta5\scenario\hookies_diner.ymt</add>
+            <add source="island_drug_fields.ymt">x64\levels\gta5\scenario\island_drug_fields.ymt</add>
+            <add source="la_mesa.ymt">x64\levels\gta5\scenario\la_mesa.ymt</add>
+            <add source="lago_zancudo.ymt">x64\levels\gta5\scenario\lago_zancudo.ymt</add>
+            <add source="little_seoul.ymt">x64\levels\gta5\scenario\little_seoul.ymt</add>
+            <add source="little_seoul_metro.ymt">x64\levels\gta5\scenario\little_seoul_metro.ymt</add>
+            <add source="little_seoul_park.ymt">x64\levels\gta5\scenario\little_seoul_park.ymt</add>
+            <add source="los_puerta.ymt">x64\levels\gta5\scenario\los_puerta.ymt</add>
+            <add source="los_santos_freeway.ymt">x64\levels\gta5\scenario\los_santos_freeway.ymt</add>
+            <add source="los_santos_international_airport.ymt">x64\levels\gta5\scenario\los_santos_international_airport.ymt</add>
+            <add source="lost_mc.ymt">x64\levels\gta5\scenario\lost_mc.ymt</add>
+            <add source="lsia_terminal.ymt">x64\levels\gta5\scenario\lsia_terminal.ymt</add>
+            <add source="military_base.ymt">x64\levels\gta5\scenario\military_base.ymt</add>
+            <add source="mirrorpark.ymt">x64\levels\gta5\scenario\mirrorpark.ymt</add>
+            <add source="mission_row.ymt">x64\levels\gta5\scenario\mission_row.ymt</add>
+            <add source="morningwood.ymt">x64\levels\gta5\scenario\morningwood.ymt</add>
+            <add source="movie_studios.ymt">x64\levels\gta5\scenario\movie_studios.ymt</add>
+            <add source="murietta_heights.ymt">x64\levels\gta5\scenario\murietta_heights.ymt</add>
+            <add source="ng_planes.ymt">x64\levels\gta5\scenario\ng_planes.ymt</add>
+            <add source="northcountrysidebeach.ymt">x64\levels\gta5\scenario\northcountrysidebeach.ymt</add>
+            <add source="observatory.ymt">x64\levels\gta5\scenario\observatory.ymt</add>
+            <add source="pacific_bluffs.ymt">x64\levels\gta5\scenario\pacific_bluffs.ymt</add>
+            <add source="pala_springs.ymt">x64\levels\gta5\scenario\pala_springs.ymt</add>
+            <add source="paleto_bay.ymt">x64\levels\gta5\scenario\paleto_bay.ymt</add>
+            <add source="pier.ymt">x64\levels\gta5\scenario\pier.ymt</add>
+            <add source="pillbox_hill.ymt">x64\levels\gta5\scenario\pillbox_hill.ymt</add>
+            <add source="procopio_beach.ymt">x64\levels\gta5\scenario\procopio_beach.ymt</add>
+            <add source="puerto_del_sol.ymt">x64\levels\gta5\scenario\puerto_del_sol.ymt</add>
+            <add source="race_course.ymt">x64\levels\gta5\scenario\race_course.ymt</add>
+            <add source="rancho.ymt">x64\levels\gta5\scenario\rancho.ymt</add>
+            <add source="raton_canyon.ymt">x64\levels\gta5\scenario\raton_canyon.ymt</add>
+            <add source="reservoir.ymt">x64\levels\gta5\scenario\reservoir.ymt</add>
+            <add source="richman.ymt">x64\levels\gta5\scenario\richman.ymt</add>
+            <add source="rockford_east.ymt">x64\levels\gta5\scenario\rockford_east.ymt</add>
+            <add source="rockford_hills.ymt">x64\levels\gta5\scenario\rockford_hills.ymt</add>
+            <add source="rockford_west.ymt">x64\levels\gta5\scenario\rockford_west.ymt</add>
+            <add source="route68.ymt">x64\levels\gta5\scenario\route68.ymt</add>
+            <add source="sanandreas_coast.ymt">x64\levels\gta5\scenario\sanandreas_coast.ymt</add>
+            <add source="sandy_shores.ymt">x64\levels\gta5\scenario\sandy_shores.ymt</add>
+            <add source="senora_freeway.ymt">x64\levels\gta5\scenario\senora_freeway.ymt</add>
+            <add source="south_los_santos.ymt">x64\levels\gta5\scenario\south_los_santos.ymt</add>
+            <add source="stadium.ymt">x64\levels\gta5\scenario\stadium.ymt</add>
+            <add source="stilt_houses.ymt">x64\levels\gta5\scenario\stilt_houses.ymt</add>
+            <add source="strawberry.ymt">x64\levels\gta5\scenario\strawberry.ymt</add>
+            <add source="textile_city.ymt">x64\levels\gta5\scenario\textile_city.ymt</add>
+            <add source="ulsa.ymt">x64\levels\gta5\scenario\ulsa.ymt</add>
+            <add source="vespucci.ymt">x64\levels\gta5\scenario\vespucci.ymt</add>
+            <add source="vespucci_beach.ymt">x64\levels\gta5\scenario\vespucci_beach.ymt</add>
+            <add source="vespucci_beach_south.ymt">x64\levels\gta5\scenario\vespucci_beach_south.ymt</add>
+            <add source="vespucci_canals.ymt">x64\levels\gta5\scenario\vespucci_canals.ymt</add>
+            <add source="vespucci_police_dept.ymt">x64\levels\gta5\scenario\vespucci_police_dept.ymt</add>
+            <add source="vinewood.ymt">x64\levels\gta5\scenario\vinewood.ymt</add>
+            <add source="vinewood_hills.ymt">x64\levels\gta5\scenario\vinewood_hills.ymt</add>
+            <add source="vinewoodhills_east.ymt">x64\levels\gta5\scenario\vinewoodhills_east.ymt</add>
+            <add source="vinewoodhills_west.ymt">x64\levels\gta5\scenario\vinewoodhills_west.ymt</add>
+            <add source="west_vinewood.ymt">x64\levels\gta5\scenario\west_vinewood.ymt</add>
+            <add source="windfarm.ymt">x64\levels\gta5\scenario\windfarm.ymt</add>
+            <add source="beach\pickups.meta">dlc_patch\mpbeach\common\data\pickups.meta</add>
+            <add source="business\pickups.meta">dlc_patch\mpbusiness\common\data\pickups.meta</add>
+            <add source="weaponheavypistol.meta">dlc_patch\mpbusiness\common\data\ai\weaponheavypistol.meta</add>
+            <add source="weaponspecialcarbine.meta">dlc_patch\mpbusiness\common\data\ai\weaponspecialcarbine.meta</add>
+            <add source="business2\pickups.meta">dlc_patch\mpbusiness2\common\data\pickups.meta</add>
+            <add source="weaponbullpuprifle.meta">dlc_patch\mpbusiness2\common\data\ai\weaponbullpuprifle.meta</add>
+            <add source="hipster\pickups.meta">dlc_patch\mphipster\common\data\pickups.meta</add>
+            <add source="weaponvintagepistol.meta">dlc_patch\mphipster\common\data\ai\weaponvintagepistol.meta</add>
+            <add source="independence\weaponcomponents.meta">dlc_patch\mpindependence\common\data\ai\weaponcomponents.meta</add>
+            <add source="independence\weaponmusket.meta">dlc_patch\mpindependence\common\data\ai\weaponmusket.meta</add>
+            <add source="lts\pickups.meta">dlc_patch\mplts\common\data\pickups.meta</add>
+            <add source="weaponcompactrifle.meta">dlc_patch\mplowrider2\common\data\ai\weaponcompactrifle.meta</add>
+            <add source="patchday4\content.xml">dlc_patch\patchday4ng\content.xml</add>
+            <add source="spupgrade\pickups.meta">dlc_patch\spupgrade\common\data\pickups.meta</add>
+            <add source="valentines\pickups.meta">dlc_patch\mpvalentines\common\data\pickups.meta</add>
+            <archive path="x64\patch\data\effects\ptfx.rpf" createIfNotExist="True" type="RPF7">
+                <add source="core.ypt">core.ypt</add>
+            </archive>
+            <archive path="x64\patch\data\effects\ptfx_hi.rpf" createIfNotExist="True" type="RPF7">
+                <add source="core.ypt">core.ypt</add>
+            </archive>
+            <archive path="x64\patch\data\effects\ptfx_lo.rpf" createIfNotExist="True" type="RPF7">
+                <add source="core.ypt">core.ypt</add>
+            </archive>
+            <archive path="x64\patch\data\cdimages\scaleform_minimap.rpf" createIfNotExist="True" type="RPF7">
+                <add source="int3232302352.gfx">int3232302352.gfx</add>
+                <add source="minimap.gfx">minimap.gfx</add>
+            </archive>
+            <archive path="x64\textures\script_txds.rpf" createIfNotExist="True" type="RPF7">
+                <add source="apartment_beverlyhilton.ytd">apartment_beverlyhilton.ytd</add>
+                <add source="apartment_canouan.ytd">apartment_canouan.ytd</add>
+                <add source="apartment_hilton.ytd">apartment_hilton.ytd</add>
+                <add source="apartment_mandarin.ytd">apartment_mandarin.ytd</add>
+                <add source="apartment_ritzcarlton.ytd">apartment_ritzcarlton.ytd</add>
+                <add source="apartment_roosevelt.ytd">apartment_roosevelt.ytd</add>
+                <add source="BusStops.ytd">BusStops.ytd</add>
+                <add source="florentine.ytd">florentine.ytd</add>
+                <add source="georgian.ytd">georgian.ytd</add>
+                <add source="pendry.ytd">pendry.ytd</add>
+                <add source="rhythmgame.ytd">rhythmgame.ytd</add>
+                <add source="riverinn.ytd">riverinn.ytd</add>
+                <add source="shopui_title_carmod.ytd">shopui_title_carmod.ytd</add>
+                <add source="storeui_real.ytd">storeui_real.ytd</add>
+                <add source="char_disradio.ytd">char_disradio.ytd</add>
+                <add source="char_earl.ytd">char_earl.ytd</add>
+                <add source="char_lowkeylou.ytd">char_lowkeylou.ytd</add>
+                <add source="char_reed.ytd">char_reed.ytd</add>
+                <add source="char_victorkane.ytd">char_victorkane.ytd</add>
+                <add source="char_rustyb.ytd">char_rustyb.ytd</add>
+                <add source="char_ridgelaw.ytd">char_ridgelaw.ytd</add>
+                <add source="westin.ytd">westin.ytd</add>
+                <add source="6thStreet5.ytd">6thStreet5.ytd</add>
+                <add source="6thStreet9.ytd">6thStreet9.ytd</add>
+                <add source="6thStreet14.ytd">6thStreet14.ytd</add>
+                <add source="924LaCienegaBlvdUnit11.ytd">924LaCienegaBlvdUnit11.ytd</add>
+                <add source="924LaCienegaBlvdUnit31.ytd">924LaCienegaBlvdUnit31.ytd</add>
+                <add source="Arizona5.ytd">Arizona5.ytd</add>
+                <add source="Arizona8.ytd">Arizona8.ytd</add>
+                <add source="Arizona9.ytd">Arizona9.ytd</add>
+                <add source="ComptonSpruce.ytd">ComptonSpruce.ytd</add>
+                <add source="ComptonSpruce482.ytd">ComptonSpruce482.ytd</add>
+                <add source="FountainAve.ytd">FountainAve.ytd</add>
+                <add source="Francisco114.ytd">Francisco114.ytd</add>
+                <add source="Francisco118.ytd">Francisco118.ytd</add>
+                <add source="Francisco126.ytd">Francisco126.ytd</add>
+                <add source="Francisco215.ytd">Francisco215.ytd</add>
+                <add source="Francisco223.ytd">Francisco223.ytd</add>
+                <add source="GalleonStreet.ytd">GalleonStreet.ytd</add>
+                <add source="HurricaneStreet.ytd">HurricaneStreet.ytd</add>
+                <add source="Mindanao12.ytd">Mindanao12.ytd</add>
+                <add source="Mindanao14.ytd">Mindanao14.ytd</add>
+                <add source="Mindanao16.ytd">Mindanao16.ytd</add>
+                <add source="PacificAvenue.ytd">PacificAvenue.ytd</add>
+                <add source="Steveley1.ytd">Steveley1.ytd</add>
+                <add source="Steveley2.ytd">Steveley2.ytd</add>
+                <add source="West7th7.ytd">West7th7.ytd</add>
+                <add source="West7th11.ytd">West7th11.ytd</add>
+                <add source="BeverlyGlen.ytd">BeverlyGlen.ytd</add>
+                <add source="BrynMawr.ytd">BrynMawr.ytd</add>
+                <add source="Cahuenga.ytd">Cahuenga.ytd</add>
+                <add source="MainStreet.ytd">MainStreet.ytd</add>
+                <add source="Mulholland.ytd">Mulholland.ytd</add>
+                <add source="NorthBeachwood1.ytd">NorthBeachwood1.ytd</add>
+                <add source="NorthBeachwood2.ytd">NorthBeachwood2.ytd</add>
+                <add source="NorthBeachwood3.ytd">NorthBeachwood3.ytd</add>
+                <add source="Rodgerton.ytd">Rodgerton.ytd</add>
+                <add source="SantaMonica3.ytd">SantaMonica3.ytd</add>
+                <add source="SantaMonica5.ytd">SantaMonica5.ytd</add>
+                <add source="SierraTowers8.ytd">SierraTowers8.ytd</add>
+                <add source="SierraTowers10.ytd">SierraTowers10.ytd</add>
+                <add source="SierraTowers12.ytd">SierraTowers12.ytd</add>
+                <add source="SierraTowers14.ytd">SierraTowers14.ytd</add>
+                <add source="SierraTowers16.ytd">SierraTowers16.ytd</add>
+                <add source="SierraTowers19.ytd">SierraTowers19.ytd</add>
+                <add source="SierraTowers22.ytd">SierraTowers22.ytd</add>
+                <add source="MorroBay.ytd">MorroBay.ytd</add>
+                <add source="MontereyAve.ytd">MontereyAve.ytd</add>
+                <add source="PanoramaDrive.ytd">PanoramaDrive.ytd</add>
+                <add source="GoldenStateFwy.ytd">GoldenStateFwy.ytd</add>
+                <add source="WSilverLake1967.ytd">WSilverLake1967.ytd</add>
+                <add source="WSilverLake2235.ytd">WSilverLake2235.ytd</add>
+                <add source="Palisades1363.ytd">Palisades1363.ytd</add>
+                <add source="DohenyRoad.ytd">DohenyRoad.ytd</add>
+                <add source="RamblaVis.ytd">RamblaVis.ytd</add>
+                <add source="TopangaCanyon.ytd">TopangaCanyon.ytd</add>
+                <add source="E114thSt1607.ytd">E114thSt1607.ytd</add>
+                <add source="E114thSt1665.ytd">E114thSt1665.ytd</add>
+                <add source="DillonRoad.ytd">DillonRoad.ytd</add>
+                <add source="Route86.ytd">Route86.ytd</add>
+                <add source="Steveley3.ytd">Steveley3.ytd</add>
+                <add source="ComptonSpruce1217.ytd">ComptonSpruce1217.ytd</add>
+                <add source="SunsetVine403.ytd">SunsetVine403.ytd</add>
+                <add source="SunsetVine1804.ytd">SunsetVine1804.ytd</add>
+                <add source="SanVincente.ytd">SanVincente.ytd</add>
+                <add source="5real_inventory.ytd">5real_inventory.ytd</add>
+                <add source="5Real_Extra.ytd">5Real_Extra.ytd</add>
+            </archive>
+            <archive path="x64\data\cdimages\scaleform_generic.rpf" createIfNotExist="True" type="RPF7">
+                <add source="char_cookies.ytd">char_cookies.ytd</add>
+            </archive>
+            <archive path="x64\data\cdimages\scaleform_frontend.rpf" createIfNotExist="True" type="RPF7">
+                <add source="loadingnewsscreenbg0.ytd">loadingnewsscreenbg0.ytd</add>
+                <add source="loadingnewsscreenbg1.ytd">loadingnewsscreenbg1.ytd</add>
+                <add source="loadingnewsscreenbg2.ytd">loadingnewsscreenbg2.ytd</add>
+                <add source="loadingnewsscreenbg3.ytd">loadingnewsscreenbg3.ytd</add>
+                <add source="loadingnewsscreenbg4.ytd">loadingnewsscreenbg4.ytd</add>
+                <add source="loadingnewsscreenbg5.ytd">loadingnewsscreenbg5.ytd</add>
+                <add source="loadingnewsscreenbg6.ytd">loadingnewsscreenbg6.ytd</add>
+                <add source="loadingnewsscreenbg7.ytd">loadingnewsscreenbg7.ytd</add>
+                <add source="loadingnewsscreenbg8.ytd">loadingnewsscreenbg8.ytd</add>
+                <add source="loadingnewsscreenbg9.ytd">loadingnewsscreenbg9.ytd</add>
+                <add source="loadingnewsscreenbg10.ytd">loadingnewsscreenbg10.ytd</add>
+                <add source="loadingnewsscreenbg11.ytd">loadingnewsscreenbg11.ytd</add>
+                <add source="loadingnewsscreenbg12.ytd">loadingnewsscreenbg12.ytd</add>
+                <add source="loadingnewsscreenbg13.ytd">loadingnewsscreenbg13.ytd</add>
+                <add source="loadingnewsscreenbg14.ytd">loadingnewsscreenbg14.ytd</add>
+                <add source="loadingnewsscreenbg15.ytd">loadingnewsscreenbg15.ytd</add>
+                <add source="loadingnewsscreenbg16.ytd">loadingnewsscreenbg16.ytd</add>
+                <add source="loadingnewsscreenbg17.ytd">loadingnewsscreenbg17.ytd</add>
+                <add source="loadingnewsscreenbg18.ytd">loadingnewsscreenbg18.ytd</add>
+                <add source="loadingnewsscreenbg19.ytd">loadingnewsscreenbg19.ytd</add>
+                <add source="loadingnewsscreenbg20.ytd">loadingnewsscreenbg20.ytd</add>
+                <add source="loadingscreen_newgame.ytd">loadingscreen_newgame.ytd</add>
+                <add source="loadingscreen_startup.ytd">loadingscreen_startup.ytd</add>
+            </archive>
+            <archive path="x64\data\cdimages\scaleform_platform_pc.rpf" createIfNotExist="True" type="RPF7">
+                <add source="loadingscreen0.ytd">loadingscreen0.ytd</add>
+                <add source="loadingscreen1.ytd">loadingscreen1.ytd</add>
+                <add source="loadingscreen2.ytd">loadingscreen2.ytd</add>
+                <add source="loadingscreen3.ytd">loadingscreen3.ytd</add>
+                <add source="loadingscreen4.ytd">loadingscreen4.ytd</add>
+                <add source="loadingscreen5.ytd">loadingscreen5.ytd</add>
+                <add source="loadingscreen6.ytd">loadingscreen6.ytd</add>
+                <add source="loadingscreen7.ytd">loadingscreen7.ytd</add>
+                <add source="loadingscreen8.ytd">loadingscreen8.ytd</add>
+                <add source="loadingscreen9.ytd">loadingscreen9.ytd</add>
+                <add source="loadingscreen10.ytd">loadingscreen10.ytd</add>
+                <add source="loadingscreen11.ytd">loadingscreen11.ytd</add>
+                <add source="loadingscreen12.ytd">loadingscreen12.ytd</add>
+                <add source="loadingscreen13.ytd">loadingscreen13.ytd</add>
+                <add source="loadingscreen14.ytd">loadingscreen14.ytd</add>
+                <add source="loadingscreen15.ytd">loadingscreen15.ytd</add>
+                <add source="loadingscreen16.ytd">loadingscreen16.ytd</add>
+                <add source="loadingscreen17.ytd">loadingscreen17.ytd</add>
+                <add source="loadingscreen18.ytd">loadingscreen18.ytd</add>
+                <add source="loadingscreen19.ytd">loadingscreen19.ytd</add>
+                <add source="loadingscreen20.ytd">loadingscreen20.ytd</add>
+                <add source="loadingscreen21.ytd">loadingscreen21.ytd</add>
+                <add source="loadingscreen22.ytd">loadingscreen22.ytd</add>
+                <add source="loadingscreen23.ytd">loadingscreen23.ytd</add>
+                <add source="loadingscreen24.ytd">loadingscreen24.ytd</add>
+                <add source="loadingscreen25.ytd">loadingscreen25.ytd</add>
+                <add source="loadingscreen26.ytd">loadingscreen26.ytd</add>
+                <add source="loadingscreen27.ytd">loadingscreen27.ytd</add>
+                <add source="loadingscreen28.ytd">loadingscreen28.ytd</add>
+                <add source="loadingscreen29.ytd">loadingscreen29.ytd</add>
+                <add source="loadingscreen30.ytd">loadingscreen30.ytd</add>
+                <add source="loadingscreen31.ytd">loadingscreen31.ytd</add>
+                <add source="loadingscreen32.ytd">loadingscreen32.ytd</add>
+                <add source="loadingscreen33.ytd">loadingscreen33.ytd</add>
+                <add source="loadingscreen34.ytd">loadingscreen34.ytd</add>
+                <add source="loadingscreen35.ytd">loadingscreen35.ytd</add>
+            </archive>
+        </archive>
+        <archive path="update\x64\dlcpacks\patchday1ng\dlc.rpf" createIfNotExist="True" type="RPF7">
+            <archive path="x64\patch\data\lang\american.rpf" createIfNotExist="True" type="RPF7">
+                <add source="patchday1\global.gxt2">global.gxt2</add>
+            </archive>
+        </archive>
+        <archive path="update\x64\dlcpacks\mpimportexport\dlc.rpf" createIfNotExist="True" type="RPF7">
+            <add source="impexp\peds.meta">common\data\peds.meta</add>
+        </archive>
+        <archive path="update\x64\dlcpacks\mpheist\dlc.rpf" createIfNotExist="True" type="RPF7">
+            <add source="heist\peds.meta">common\data\peds.meta</add>
+        </archive>
+        <archive path="update\x64\dlcpacks\mpluxe\dlc.rpf" createIfNotExist="True" type="RPF7">
+            <archive path="x64\data\lang\americandlc.rpf" createIfNotExist="True" type="RPF7">
+                <add source="packsluxe\global.gxt2">global.gxt2</add>
+            </archive>
+        </archive>
+        <archive path="update\x64\dlcpacks\mpluxe2\dlc.rpf" createIfNotExist="True" type="RPF7">
+            <add source="packsluxe2\weaponanimations.meta">common\data\ai\weaponanimations.meta</add>
+            <add source="packsluxe2\weaponcomponents.meta">common\data\ai\weaponcomponents.meta</add>
+            <add source="packsluxe2\weaponmarksmanpistol.meta">common\data\ai\weaponmarksmanpistol.meta</add>
+            <archive path="x64\data\lang\americandlc.rpf" createIfNotExist="True" type="RPF7">
+                <add source="packsluxe2\global.gxt2">global.gxt2</add>
+            </archive>
+        </archive>
+        <archive path="x64a.rpf" createIfNotExist="True" type="RPF7">
+            <add source="breakableglass.ytd">textures\breakableglass.ytd</add>
+            <add source="crimetasks.ymt">data\tune\crimetasks.ymt</add>
+            <add source="fxweather.ytd">textures\fxweather.ytd</add>
+            <add source="movementevents.ymt">data\tune\movementevents.ymt</add>
+            <add source="peddamagedecals.ytd">textures\peddamagedecals.ytd</add>
+            <add source="randomevents.ymt">data\tune\randomevents.ymt</add>
+            <add source="responsetasks.ymt">data\tune\responsetasks.ymt</add>
+            <add source="rope.ytd">textures\rope.ytd</add>
+            <add source="servicetasks.ymt">data\tune\servicetasks.ymt</add>
+            <add source="skydome.ytd">textures\skydome.ytd</add>
+            <add source="tacticalanalysis.ymt">data\tune\tacticalanalysis.ymt</add>
+            <add source="water.ytd">textures\water.ytd</add>
+        </archive>
+        <archive path="x64b.rpf" createIfNotExist="True" type="RPF7">
+            <add source="v_clouds.rpf">levels\gta5\cloudhats\v_clouds.rpf</add>
+        </archive>
+        <archive path="x64c.rpf" createIfNotExist="True" type="RPF7">
+            <archive path="levels\gta5\props\vcommercial\v_office.rpf" createIfNotExist="True" type="RPF7">
+                <add source="v_office.ytyp">v_office.ytyp</add>
+            </archive>
+        </archive>
+        <archive path="x64f.rpf" createIfNotExist="True" type="RPF7">
+            <archive path="levels\gta5\props\vegetation\v_bush.rpf" createIfNotExist="True" type="RPF7">
+                <add source="v_bush.ytyp">v_bush.ytyp</add>
+            </archive>
+            <archive path="levels\gta5\props\roadside\v_seating_tables.rpf" createIfNotExist="True" type="RPF7">
+                <add source="v_seating_tables.ytyp">v_seating_tables.ytyp</add>
+            </archive>
+        </archive>
+        <archive path="x64g.rpf" createIfNotExist="True" type="RPF7">
+            <archive path="levels\gta5\generic\procobj.rpf" createIfNotExist="True" type="RPF7">
+                <add source="ng_proc_binbag_02a.yft">ng_proc_binbag_02a.yft</add>
+                <add source="ng_proc_box_02a.ydr">ng_proc_box_02a.ydr</add>
+                <add source="ng_proc_candy01a.ydr">ng_proc_candy01a.ydr</add>
+                <add source="ng_proc_cig.ytd">ng_proc_cig.ytd</add>
+                <add source="ng_proc_cigpak01c.ydr">ng_proc_cigpak01c.ydr</add>
+                <add source="ng_proc_coffee.ytd">ng_proc_coffee.ytd</add>
+                <add source="ng_proc_concchips.ytd">ng_proc_concchips.ytd</add>
+                <add source="ng_proc_food.ytd">ng_proc_food.ytd</add>
+                <add source="ng_proc_food_bag01a.yft">ng_proc_food_bag01a.yft</add>
+                <add source="ng_proc_food_bag02a.yft">ng_proc_food_bag02a.yft</add>
+                <add source="ng_proc_food_burg02c.ydr">ng_proc_food_burg02c.ydr</add>
+                <add source="ng_proc_food_chips01a.ydr">ng_proc_food_chips01a.ydr</add>
+                <add source="ng_proc_food_chips01b.ydr">ng_proc_food_chips01b.ydr</add>
+                <add source="ng_proc_food_chips01c.ydr">ng_proc_food_chips01c.ydr</add>
+                <add source="ng_proc_litter_plasbot1.ydr">ng_proc_litter_plasbot1.ydr</add>
+                <add source="ng_proc_litter_plasbot2.ydr">ng_proc_litter_plasbot2.ydr</add>
+                <add source="ng_proc_litter01.ytd">ng_proc_litter01.ytd</add>
+                <add source="ng_proc_oilcan01a.ydr">ng_proc_oilcan01a.ydr</add>
+                <add source="ng_proc_pape.ytd">ng_proc_pape.ytd</add>
+                <add source="ng_proc_paper_burger01a.ydr">ng_proc_paper_burger01a.ydr</add>
+                <add source="ng_proc_paper_news_globe.ydr">ng_proc_paper_news_globe.ydr</add>
+                <add source="ng_proc_paper_news_meteor.ydr">ng_proc_paper_news_meteor.ydr</add>
+                <add source="ng_proc_paper_news_quik.ydr">ng_proc_paper_news_quik.ydr</add>
+                <add source="ng_proc_paper_news_rag.ydr">ng_proc_paper_news_rag.ydr</add>
+                <add source="ng_proc_pizza01a.ydr">ng_proc_pizza01a.ydr</add>
+                <add source="ng_proc_sodabot_01a.ydr">ng_proc_sodabot_01a.ydr</add>
+                <add source="ng_proc_sodacan.ytd">ng_proc_sodacan.ytd</add>
+                <add source="ng_proc_sodacan_02c.ydr">ng_proc_sodacan_02c.ydr</add>
+                <add source="ng_proc_sodacan_02d.ydr">ng_proc_sodacan_02d.ydr</add>
+                <add source="ng_proc_sodacan_03a.ydr">ng_proc_sodacan_03a.ydr</add>
+                <add source="ng_proc_sodacup.ytd">ng_proc_sodacup.ytd</add>
+                <add source="ng_proc_sodacup_01c.ydr">ng_proc_sodacup_01c.ydr</add>
+                <add source="ng_proc_sodacup_02b001.ydr">ng_proc_sodacup_02b001.ydr</add>
+                <add source="proc_obj_col.ytd">proc_obj_col.ytd</add>
+                <add source="ng_proc_paper_mag_1a.ydr">ng_proc_paper_mag_1a.ydr</add>
+                <add source="ng_proc_paper_mag_1b.ydr">ng_proc_paper_mag_1b.ydr</add>
+            </archive>
+        </archive>
+        <archive path="x64i.rpf" createIfNotExist="True" type="RPF7">
+            <archive path="levels\gta5\props\procedural\v_proc1.rpf" createIfNotExist="True" type="RPF7">
+                <add source="ng_ip_desert_plants.ytd">ng_ip_desert_plants.ytd</add>
+                <add source="ng_ip_dry_bushes.ytd">ng_ip_dry_bushes.ytd</add>
+                <add source="ng_ip_dry_grasses.ytd">ng_ip_dry_grasses.ytd</add>
+                <add source="ng_ip_dryhills.ytd">ng_ip_dryhills.ytd</add>
+                <add source="ng_ip_forest.ytd">ng_ip_forest.ytd</add>
+                <add source="ng_ip_green_grasses.ytd">ng_ip_green_grasses.ytd</add>
+                <add source="ng_ip_plants.ytd">ng_ip_plants.ytd</add>
+                <add source="ng_ip_sml_reeds.ytd">ng_ip_sml_reeds.ytd</add>
+                <add source="ng_ip_stones_01.ytd">ng_ip_stones_01.ytd</add>
+                <add source="ng_ip_urbangrass.ytd">ng_ip_urbangrass.ytd</add>
+                <add source="proc_brittlebush_01.ydr">proc_brittlebush_01.ydr</add>
+                <add source="proc_desert_sage_01.ydr">proc_desert_sage_01.ydr</add>
+                <add source="proc_dry_plants_01.ydr">proc_dry_plants_01.ydr</add>
+                <add source="proc_drygrasses01.ydr">proc_drygrasses01.ydr</add>
+                <add source="proc_drygrasses01b.ydr">proc_drygrasses01b.ydr</add>
+                <add source="proc_dryplantsgrass_01.ydr">proc_dryplantsgrass_01.ydr</add>
+                <add source="proc_dryplantsgrass_02.ydr">proc_dryplantsgrass_02.ydr</add>
+                <add source="proc_indian_pbrush_01.ydr">proc_indian_pbrush_01.ydr</add>
+                <add source="proc_lizardtail_01.ydr">proc_lizardtail_01.ydr</add>
+                <add source="proc_lupins_01.ydr">proc_lupins_01.ydr</add>
+                <add source="proc_sage_01.ydr">proc_sage_01.ydr</add>
+                <add source="proc_scrub_bush01.ydr">proc_scrub_bush01.ydr</add>
+                <add source="proc_wildquinine.ydr">proc_wildquinine.ydr</add>
+                <add source="prop_tall_drygrass_aa.ydr">prop_tall_drygrass_aa.ydr</add>
+                <add source="proc_grasses01.ydr">proc_grasses01.ydr</add>
+                <add source="proc_grasses01b.ydr">proc_grasses01b.ydr</add>
+                <add source="proc_grassplantmix_01.ydr">proc_grassplantmix_01.ydr</add>
+                <add source="proc_grassplantmix_02.ydr">proc_grassplantmix_02.ydr</add>
+                <add source="v_proc1.ytyp">v_proc1.ytyp</add>
+                <add source="prop_fernba.ydr">prop_fernba.ydr</add>
+                <add source="prop_fernbb.ydr">prop_fernbb.ydr</add>
+            </archive>
+            <archive path="levels\gta5\props\roadside\v_fences_2.rpf" createIfNotExist="True" type="RPF7">
+                <add source="v_fences_2.ytyp">v_fences_2.ytyp</add>
+            </archive>
+            <archive path="levels\gta5\props\vegetation\v_crops.rpf" createIfNotExist="True" type="RPF7">
+                <add source="v_crops.ytyp">v_crops.ytyp</add>
+            </archive>
+            <archive path="levels\gta5\props\vegetation\v_fanpalm.rpf" createIfNotExist="True" type="RPF7">
+                <add source="v_fanpalm.ytyp">v_fanpalm.ytyp</add>
+            </archive>
+            <archive path="levels\gta5\props\vegetation\v_trees.rpf" createIfNotExist="True" type="RPF7">
+                <add source="v_trees.ytyp">v_trees.ytyp</add>
+            </archive>
+            <archive path="levels\gta5\props\vegetation\v_palm.rpf" createIfNotExist="True" type="RPF7">
+                <add source="v_palm.ytyp">v_palm.ytyp</add>
+            </archive>
+        </archive>
+        <archive path="x64w.rpf" createIfNotExist="True" type="RPF7">
+            <archive path="dlcpacks\mpbeach\dlc.rpf" createIfNotExist="True" type="RPF7">
+                <add source="beachw\pickups.meta">common\data\pickups.meta</add>
+                <archive path="x64\data\lang\americandlc.rpf" createIfNotExist="True" type="RPF7">
+                    <add source="beachw\global.gxt2">global.gxt2</add>
+                </archive>
+            </archive>
+            <archive path="dlcpacks\mpbusiness\dlc.rpf" createIfNotExist="True" type="RPF7">
+                <add source="businessw\pickups.meta">common\data\pickups.meta</add>
+                <archive path="x64\data\lang\americandlc.rpf" createIfNotExist="True" type="RPF7">
+                    <add source="businessw\global.gxt2">global.gxt2</add>
+                </archive>
+            </archive>
+            <archive path="dlcpacks\mpbusiness2\dlc.rpf" createIfNotExist="True" type="RPF7">
+                <add source="business2w\pickups.meta">common\data\pickups.meta</add>
+                <archive path="x64\data\lang\americandlc.rpf" createIfNotExist="True" type="RPF7">
+                    <add source="business2w\global.gxt2">global.gxt2</add>
+                </archive>
+            </archive>
+            <archive path="dlcpacks\mphipster\dlc.rpf" createIfNotExist="True" type="RPF7">
+                <add source="hipsterw\pickups.meta">common\data\pickups.meta</add>
+                <archive path="x64\data\lang\americandlc.rpf" createIfNotExist="True" type="RPF7">
+                    <add source="hipsterw\global.gxt2">global.gxt2</add>
+                </archive>
+            </archive>
+            <archive path="dlcpacks\mpindependence\dlc.rpf" createIfNotExist="True" type="RPF7">
+                <add source="independencew\weaponcomponents.meta">common\data\ai\weaponcomponents.meta</add>
+                <add source="independencew\weaponmusket.meta">common\data\ai\weaponmusket.meta</add>
+                <add source="independencew\pickups.meta">common\data\pickups.meta</add>
+                <archive path="x64\data\lang\americandlc.rpf" createIfNotExist="True" type="RPF7">
+                    <add source="independencew\global.gxt2">global.gxt2</add>
+                </archive>
+            </archive>
+            <archive path="dlcpacks\mplts\dlc.rpf" createIfNotExist="True" type="RPF7">
+                <add source="ltsw\pickups.meta">common\data\pickups.meta</add>
+                <archive path="x64\data\lang\americandlc.rpf" createIfNotExist="True" type="RPF7">
+                    <add source="ltsw\global.gxt2">global.gxt2</add>
+                </archive>
+            </archive>
+            <archive path="dlcpacks\mppilot\dlc.rpf" createIfNotExist="True" type="RPF7">
+                <archive path="x64\data\lang\americandlc.rpf" createIfNotExist="True" type="RPF7">
+                    <add source="pilotw\global.gxt2">global.gxt2</add>
+                </archive>
+            </archive>
+            <archive path="dlcpacks\spupgrade\dlc.rpf" createIfNotExist="True" type="RPF7">
+                <add source="spupgradew\pickups.meta">common\data\pickups.meta</add>
+                <archive path="x64\data\lang\americandlc.rpf" createIfNotExist="True" type="RPF7">
+                    <add source="spupgradew\global.gxt2">global.gxt2</add>
+                </archive>
+            </archive>
+            <archive path="dlcpacks\mpvalentines\dlc.rpf" createIfNotExist="True" type="RPF7">
+                <add source="valentinesw\pickups.meta">common\data\pickups.meta</add>
+                <archive path="x64\data\lang\americandlc.rpf" createIfNotExist="True" type="RPF7">
+                    <add source="valentinesw\global.gxt2">global.gxt2</add>
+                </archive>
+            </archive>
+        </archive>
+    </content>
+</package>

@@ -24,13 +24,16 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,6 +54,10 @@ fun OivInstallerScreen(
     onInstallTaskToRpf: (OivArchiveTask) -> Unit,
     onCreateNewRpfForTask: (OivArchiveTask) -> Unit,
     onExportAddFile: (OivAddModFile) -> Unit,
+    onToggleSelectTask: (Int) -> Unit,
+    onToggleSelectAdd: (Int) -> Unit,
+    onSelectAllOivItems: (Boolean) -> Unit,
+    onToggleSkipAndroidRisky: (Boolean) -> Unit,
     onAutoInstallToGameFolder: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -114,6 +121,8 @@ fun OivInstallerScreen(
                 )
             }
         } else {
+            val totalItems = pkg.modsAdds.size + pkg.archiveTasks.size
+            val selectedItemsCount = state.oivSelectedAdds.size + state.oivSelectedTasks.size
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -143,68 +152,122 @@ fun OivInstallerScreen(
                     }
                 }
 
-                pkg.modsAdds.filter { it.destination.endsWith(".rpf", ignoreCase = true) }.forEach { addRpf ->
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                        modifier = Modifier.fillMaxWidth()
+                if (totalItems > 1) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Column(modifier = Modifier.padding(14.dp)) {
-                            Text(
-                                text = "📦 ${addRpf.destination}",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontFamily = JetBrainsMonoFontFamily
-                            )
-                            Text(
-                                text = "File RPF siap pakai (${addRpf.source})",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Spacer(Modifier.height(10.dp))
-                            OutlinedButton(
-                                onClick = { onExportAddFile(addRpf) },
-                                enabled = !state.isBusy
+                        Text(
+                            text = "Bagian diinstal ($selectedItemsCount/$totalItems dipilih)",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            TextButton(
+                                onClick = { onSelectAllOivItems(true) },
+                                enabled = !state.isBusy && selectedItemsCount < totalItems
                             ) {
-                                Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Ekspor RPF (OPEN)")
+                                Text("Pilih Semua")
+                            }
+                            TextButton(
+                                onClick = { onSelectAllOivItems(false) },
+                                enabled = !state.isBusy && selectedItemsCount > 0
+                            ) {
+                                Text("Kosongkan")
                             }
                         }
                     }
                 }
 
-                pkg.archiveTasks.forEach { task ->
+                pkg.modsAdds.forEachIndexed { idx, addItem ->
+                    val checked = idx in state.oivSelectedAdds
                     Card(
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column(modifier = Modifier.padding(14.dp)) {
-                            Text(
-                                text = "📦 ${task.path}",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontFamily = JetBrainsMonoFontFamily
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(
+                                checked = checked,
+                                onCheckedChange = { onToggleSelectAdd(idx) },
+                                enabled = !state.isBusy
                             )
-                            Text(
-                                text = "${task.operationCount} operasi",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Spacer(Modifier.height(10.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(
-                                    onClick = { onInstallTaskToRpf(task) },
-                                    enabled = !state.isBusy
-                                ) {
-                                    Icon(Icons.Filled.RocketLaunch, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Pilih RPF & Install")
+                            Spacer(Modifier.width(6.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "📦 ${addItem.destination}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontFamily = JetBrainsMonoFontFamily
+                                )
+                                Text(
+                                    text = "Salin file (${addItem.source})",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                if (addItem.destination.endsWith(".rpf", ignoreCase = true)) {
+                                    Spacer(Modifier.height(8.dp))
+                                    OutlinedButton(
+                                        onClick = { onExportAddFile(addItem) },
+                                        enabled = !state.isBusy
+                                    ) {
+                                        Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Ekspor RPF (OPEN)")
+                                    }
                                 }
-                                OutlinedButton(
-                                    onClick = { onCreateNewRpfForTask(task) },
-                                    enabled = !state.isBusy
-                                ) {
-                                    Icon(Icons.Filled.AddBox, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Buat RPF Baru")
+                            }
+                        }
+                    }
+                }
+
+                pkg.archiveTasks.forEachIndexed { idx, task ->
+                    val checked = idx in state.oivSelectedTasks
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Checkbox(
+                                checked = checked,
+                                onCheckedChange = { onToggleSelectTask(idx) },
+                                enabled = !state.isBusy
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "📦 ${task.path}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontFamily = JetBrainsMonoFontFamily
+                                )
+                                Text(
+                                    text = "${task.operationCount} operasi",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Spacer(Modifier.height(10.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(
+                                        onClick = { onInstallTaskToRpf(task) },
+                                        enabled = !state.isBusy
+                                    ) {
+                                        Icon(Icons.Filled.RocketLaunch, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Pilih RPF & Install")
+                                    }
+                                    OutlinedButton(
+                                        onClick = { onCreateNewRpfForTask(task) },
+                                        enabled = !state.isBusy
+                                    ) {
+                                        Icon(Icons.Filled.AddBox, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Buat RPF Baru")
+                                    }
                                 }
                             }
                         }
@@ -223,19 +286,44 @@ fun OivInstallerScreen(
                         }
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = "Pilih folder game, semua target RPF dan file mods/ dipasang otomatis (RPF asli dibackup .bak). Arsip AES/NG didekripsi otomatis jika kunci aktif.",
+                            text = "Hanya bagian yang dicentang di atas yang akan dipasang ke folder game (RPF asli dibackup .bak otomatis).",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Mode Aman Android",
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                                Text(
+                                    text = "Lewati file PC berisiko crash saat loading (.ymt, .bik, .rel, scaleform_platform_pc.rpf)",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Switch(
+                                checked = state.oivSkipAndroidRisky,
+                                onCheckedChange = onToggleSkipAndroidRisky,
+                                enabled = !state.isBusy,
+                                modifier = Modifier.testTag("oiv_android_safe_mode_switch")
+                            )
+                        }
                         Spacer(Modifier.height(10.dp))
                         FilledTonalButton(
                             onClick = onAutoInstallToGameFolder,
-                            enabled = !state.isBusy,
+                            enabled = !state.isBusy && selectedItemsCount > 0,
                             modifier = Modifier.testTag("auto_install_oiv_button")
                         ) {
                             Icon(Icons.Filled.Folder, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Pilih Folder Game & Instal")
+                            Text("Pilih Folder Game & Instal ($selectedItemsCount)")
                         }
                     }
                 }
