@@ -161,24 +161,34 @@ object OivInstaller {
         }
     }
 
-    fun findContentZipEntry(zip: ZipFile, src: String?): ZipEntry? {
-        if (src.isNullOrBlank()) return null
-        val clean = src.trim().replace('\\', '/').trimStart('/').lowercase()
-        val candidates = listOf(
-            if (clean.startsWith("content/")) clean else "content/$clean",
-            clean
-        )
-        val all = mutableListOf<ZipEntry>()
-        val en = zip.entries()
-        while (en.hasMoreElements()) {
-            val ze = en.nextElement()
-            if (!ze.isDirectory) all += ze
+    class ZipEntryIndex(zip: ZipFile) {
+        private val byExactLower = HashMap<String, ZipEntry>()
+        private val allNormalized = mutableListOf<Pair<String, ZipEntry>>()
+
+        init {
+            val en = zip.entries()
+            while (en.hasMoreElements()) {
+                val ze = en.nextElement()
+                if (!ze.isDirectory) {
+                    val norm = ze.name.replace('\\', '/').trimStart('/').lowercase()
+                    byExactLower[norm] = ze
+                    allNormalized += norm to ze
+                }
+            }
         }
-        for (c in candidates) {
-            all.firstOrNull { it.name.replace('\\', '/').trimStart('/').lowercase() == c }?.let { return it }
+
+        fun find(src: String?): ZipEntry? {
+            if (src.isNullOrBlank()) return null
+            val clean = src.trim().replace('\\', '/').trimStart('/').lowercase()
+            val primary = if (clean.startsWith("content/")) clean else "content/$clean"
+            byExactLower[primary]?.let { return it }
+            byExactLower[clean]?.let { return it }
+            return allNormalized.firstOrNull { it.first.endsWith("/$clean") }?.second
         }
-        return all.firstOrNull { it.name.replace('\\', '/').trimStart('/').lowercase().endsWith("/$clean") }
     }
+
+    fun findContentZipEntry(zip: ZipFile, src: String?): ZipEntry? =
+        ZipEntryIndex(zip).find(src)
 
     fun copyZipEntryToFile(zip: ZipFile, entry: ZipEntry, outFile: File) {
         zip.getInputStream(entry).use { input ->
@@ -307,6 +317,7 @@ object OivInstaller {
         el: Element,
         zip: ZipFile,
         keyStore: KeyStoreManager,
+        zipIndex: ZipEntryIndex = ZipEntryIndex(zip),
         log: (String) -> Unit
     ) {
         val children = el.childNodes
@@ -317,7 +328,7 @@ object OivInstaller {
                     val src = op.getAttribute("source").trim().takeIf { it.isNotBlank() }
                         ?: op.textContent.trim()
                     val dst = op.textContent.trim().replace('\\', '/').trimStart('/')
-                    val ze = findContentZipEntry(zip, src)
+                    val ze = zipIndex.find(src)
                     if (ze == null) {
                         log("⚠️ Sumber tidak ada: $src")
                         continue
@@ -326,16 +337,25 @@ object OivInstaller {
                     if (parts.isEmpty()) continue
                     val fn = parts.last()
                     val dir = ensureDir(layer.archive.root, parts.dropLast(1))
-                    dir.children.removeAll { it.name.equals(fn, ignoreCase = true) }
+                    val removed = dir.children.filter { it.name.equals(fn, ignoreCase = true) }
+                    if (removed.isNotEmpty()) {
+                        dir.children.removeAll(removed)
+                        removed.forEach { old ->
+                            layer.modified.remove(old)
+                            layer.modifiedFiles.remove(old)
+                        }
+                    }
 
                     val useStreaming = fn.endsWith(".rpf", ignoreCase = true) ||
                         fn.endsWith(".awc", ignoreCase = true) ||
-                        ze.size > 4L * 1024L * 1024L ||
+                        ze.size > 262_144L ||
                         ze.size < 0L
 
                     if (useStreaming) {
                         val stageTmp = File.createTempFile("oiv_add_", "_${fn.replace('/', '_')}")
-                        log("⏳ Mengekstrak $dst (%.1f MB)...".format((ze.size.coerceAtLeast(0L)) / 1048576.0))
+                        if (ze.size > 4L * 1024L * 1024L) {
+                            log("⏳ Mengekstrak $dst (%.1f MB)...".format(ze.size / 1048576.0))
+                        }
                         copyZipEntryToFile(zip, ze, stageTmp)
                         val decResult = maybeDecryptRpfFile(stageTmp, fn, keyStore, log)
                         val finalFile = decResult.first
@@ -346,7 +366,11 @@ object OivInstaller {
                         val newEntry = Rpf7Engine.entryFromFile(fn, finalFile)
                         dir.children += newEntry
                         layer.modifiedFiles[newEntry] = finalFile
-                        log("✔ <add> $dst (%.1f MB)".format(finalFile.length() / 1048576.0))
+                        if (finalFile.length() >= 1048576L) {
+                            log("✔ <add> $dst (%.1f MB)".format(finalFile.length() / 1048576.0))
+                        } else {
+                            log("✔ <add> $dst (%,d byte)".format(finalFile.length()))
+                        }
                     } else {
                         val b = zip.getInputStream(ze).use { it.readBytes() }
                         val finalData = maybeDecryptRpfBytes(fn, b, keyStore, log)
@@ -416,7 +440,7 @@ object OivInstaller {
                         val nestedOutTmp = File.createTempFile("oiv_nest_new_", ".rpf")
                         val nestedLayer = RpfLayer(Rpf7Engine.createEmpty(name))
                         try {
-                            runOps(nestedLayer, op, zip, keyStore, log)
+                            runOps(nestedLayer, op, zip, keyStore, zipIndex, log)
                             Rpf7Engine.rebuildToFile(nestedLayer, nestedOutTmp, keyStore)
                         } catch (t: Throwable) {
                             nestedOutTmp.delete()
@@ -440,7 +464,7 @@ object OivInstaller {
                             val nestedArch = Rpf7Engine.parseRpf(FileByteSource(nestedInTmp), name, keyStore)
                             val nestedLayer = RpfLayer(nestedArch, fileHandle = nestedInTmp)
                             try {
-                                runOps(nestedLayer, op, zip, keyStore, log)
+                                runOps(nestedLayer, op, zip, keyStore, zipIndex, log)
                                 Rpf7Engine.rebuildToFile(nestedLayer, nestedOutTmp, keyStore)
                             } finally {
                                 nestedLayer.cleanupTempFiles()
@@ -606,6 +630,7 @@ object OivInstaller {
         log("▶ Folder game: ${gameRoot.absolutePath}")
 
         ZipFile(pkg.oivFile).use { zip ->
+            val zipIndex = ZipEntryIndex(zip)
             for (task in pkg.archiveTasks) {
                 val rel = task.path.replace('\\', '/').trimStart('/')
                 var target = resolveGameRelative(gameRoot, rel, mustExist = true, aliasNew = false)
@@ -631,7 +656,7 @@ object OivInstaller {
                         log("✨ Membuat RPF baru: $tail")
                         val layer = RpfLayer(Rpf7Engine.createEmpty(target.name))
                         try {
-                            runOps(layer, task.element, zip, keyStore, log)
+                            runOps(layer, task.element, zip, keyStore, zipIndex, log)
                             log("⏳ Membangun RPF...")
                             DeviceStorage.atomicWriteFile(target) { tmp ->
                                 Rpf7Engine.rebuildToFile(layer, tmp, keyStore)
@@ -649,7 +674,7 @@ object OivInstaller {
                         }
                         val layer = RpfLayer(arch, fileHandle = target)
                         try {
-                            runOps(layer, task.element, zip, keyStore, log)
+                            runOps(layer, task.element, zip, keyStore, zipIndex, log)
                             log("⏳ Membangun ulang RPF...")
                             val bak = File(target.parentFile, "${target.name}.bak")
                             if (DeviceStorage.copyBackupOnce(target, bak)) {
@@ -672,7 +697,7 @@ object OivInstaller {
             }
 
             for (a in pkg.modsAdds) {
-                val ze = findContentZipEntry(zip, a.source)
+                val ze = zipIndex.find(a.source)
                 if (ze == null) {
                     log("⚠️ Sumber tidak ada: ${a.source}")
                     continue

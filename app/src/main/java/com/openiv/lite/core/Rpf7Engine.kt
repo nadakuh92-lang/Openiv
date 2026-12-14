@@ -752,9 +752,10 @@ object Rpf7Engine {
         var nameOffset: Int = 0,
         var offsetBlocks: Int = 0,
         // binary
-        val rawKeepSourceFile: File? = null,
-        val rawKeepSourceOffset: Long = -1L,
-        val rawKeepLength: Int = 0,
+        var rawKeepSourceFile: File? = null,
+        var rawKeepSourceOffset: Long = -1L,
+        var rawKeepLength: Int = 0,
+        var pendingSourceFile: File? = null,
         var payloadBytes: ByteArray? = null,
         val storeOnly: Boolean = false,
         var compressedSize: Int = 0,
@@ -853,7 +854,7 @@ object Rpf7Engine {
                             c.name.endsWith(".awc", ignoreCase = true)
                         if (modifiedFile != null) {
                             val fileLen = modifiedFile.length()
-                            if (outEnc != RpfEncryption.AES && (storeOnly || fileLen > 16L * 1024L * 1024L)) {
+                            if (outEnc != RpfEncryption.AES && (storeOnly || fileLen > 4L * 1024L * 1024L)) {
                                 node.children += FlatNode(
                                     kind = 1,
                                     name = c.name,
@@ -869,7 +870,7 @@ object Rpf7Engine {
                                 node.children += FlatNode(
                                     kind = 1,
                                     name = c.name,
-                                    payloadBytes = modifiedFile.readBytes(),
+                                    pendingSourceFile = modifiedFile,
                                     storeOnly = storeOnly,
                                     flags = 0
                                 )
@@ -1047,10 +1048,12 @@ object Rpf7Engine {
             node.offsetBlocks = (cur / 512L).toInt()
 
             if (node.kind == 1) {
-                if (node.rawKeepSourceOffset >= 0L) {
+                if (node.rawKeepSourceFile != null || node.rawKeepSourceOffset >= 0L) {
                     cur += node.rawKeepLength.toLong()
                 } else {
-                    val data = node.payloadBytes ?: ByteArray(0)
+                    val data = node.pendingSourceFile?.readBytes() ?: node.payloadBytes ?: ByteArray(0)
+                    node.pendingSourceFile = null
+                    node.payloadBytes = null
                     node.uncompressedSize = data.size
                     node.compressedSize = 0
                     var writeBuf = data
@@ -1067,18 +1070,37 @@ object Rpf7Engine {
                         writeBuf = AesCipher.encryptAesEcb(writeBuf, aesKey, keyStore.aesRounds)
                         node.flags = 1
                     }
-                    node.writtenBytes = writeBuf
-                    node.payloadBytes = null
+                    if (writeBuf.size > 131_072) {
+                        val spillTmp = File.createTempFile("rpf_spill_", ".bin")
+                        layer.tempFiles += spillTmp
+                        FileOutputStream(spillTmp).use { it.write(writeBuf) }
+                        node.rawKeepSourceFile = spillTmp
+                        node.rawKeepSourceOffset = 0L
+                        node.rawKeepLength = writeBuf.size
+                        node.writtenBytes = null
+                    } else {
+                        node.writtenBytes = writeBuf
+                    }
                     cur += writeBuf.size.toLong()
                 }
             } else {
-                if (node.rawKeepSourceOffset >= 0L) {
+                if (node.rawKeepSourceFile != null || node.rawKeepSourceOffset >= 0L) {
                     cur += node.rawKeepLength.toLong()
                 } else {
                     val data = node.payloadBytes ?: ByteArray(0)
-                    node.fileSize = minOf(0xFFFFFF, data.size)
-                    node.writtenBytes = data
                     node.payloadBytes = null
+                    node.fileSize = minOf(0xFFFFFF, data.size)
+                    if (data.size > 131_072) {
+                        val spillTmp = File.createTempFile("rpf_spill_", ".bin")
+                        layer.tempFiles += spillTmp
+                        FileOutputStream(spillTmp).use { it.write(data) }
+                        node.rawKeepSourceFile = spillTmp
+                        node.rawKeepSourceOffset = 0L
+                        node.rawKeepLength = data.size
+                        node.writtenBytes = null
+                    } else {
+                        node.writtenBytes = data
+                    }
                     cur += data.size.toLong()
                 }
             }

@@ -1554,6 +1554,11 @@ class OpenIvViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    private fun appendOivLog(existing: String, line: String): String {
+        val combined = if (existing.isEmpty()) line else "$existing\n$line"
+        return if (combined.length > 16000) combined.takeLast(14000) else combined
+    }
+
     fun installOivToFolder(gameRoot: File) {
         val pkg = _uiState.value.oivPackage ?: return
         viewModelScope.launch {
@@ -1561,7 +1566,7 @@ class OpenIvViewModel(application: Application) : AndroidViewModel(application) 
             val res = withContext(Dispatchers.IO) {
                 runCatching {
                     OivInstaller.installToGameFolder(pkg, gameRoot, keyStore) { line ->
-                        _uiState.update { st -> st.copy(oivLog = st.oivLog + "\n" + line) }
+                        _uiState.update { st -> st.copy(oivLog = appendOivLog(st.oivLog, line)) }
                     }
                 }
             }
@@ -1574,7 +1579,7 @@ class OpenIvViewModel(application: Application) : AndroidViewModel(application) 
                     ),
                     oivLog = res.fold(
                         onSuccess = { st.oivLog },
-                        onFailure = { e -> st.oivLog + "\n❌ Gagal: ${e.message ?: e.javaClass.simpleName}" }
+                        onFailure = { e -> appendOivLog(st.oivLog, "❌ Gagal: ${e.message ?: e.javaClass.simpleName}") }
                     )
                 )
             }
