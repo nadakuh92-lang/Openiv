@@ -102,20 +102,20 @@ class KeyStoreManager(private val context: Context) {
 
     fun importBytesAuto(fileName: String, bytes: ByteArray): Result<String> = runCatching {
         val lower = fileName.lowercase()
+        val isZipMagic = bytes.size >= 4 &&
+            bytes[0] == 0x50.toByte() && bytes[1] == 0x4B.toByte() &&
+            bytes[2] == 0x03.toByte() && bytes[3] == 0x04.toByte()
         when {
+            lower.endsWith(".zip") || isZipMagic -> {
+                return importZipBundle(bytes)
+            }
             lower.endsWith(".json") -> {
                 val bundle = json.decodeFromString<JsonKeyBundle>(bytes.decodeToString())
                 return importJsonBundle(bundle)
             }
-            lower.endsWith(".zip") -> {
-                return importZipBundle(bytes)
-            }
-            lower == "magic.dat" || lower.endsWith(".dat") -> {
-                return importMagicDat(bytes)
-            }
             bytes.size == 32 || bytes.size == 16 -> {
                 saveAesKey(bytes)
-                "Kunci AES (${bytes.size * 8}-bit) dari $fileName tersimpan."
+                "Kunci AES (${bytes.size * 8}-bit) dari $fileName tersimpan. SHA-1: ${AesCipher.sha1Hex(bytes).take(12).uppercase()}..."
             }
             bytes.size == NgKeySet.NG_KEYS_TOTAL_BYTES -> {
                 saveNgParts(keysBytes = bytes)
@@ -135,22 +135,45 @@ class KeyStoreManager(private val context: Context) {
                 saveNgParts(keysBytes = k, tablesBytes = t)
                 "Paket kunci + tabel NG (306.000 byte) aktif!"
             }
-            bytes.size in 306256..306304 -> {
+            bytes.size == 32 + NgKeySet.NG_KEYS_TOTAL_BYTES + NgKeySet.NG_TABLES_TOTAL_BYTES -> {
+                val a = bytes.copyOfRange(0, 32)
+                val k = bytes.copyOfRange(32, 32 + NgKeySet.NG_KEYS_TOTAL_BYTES)
+                val t = bytes.copyOfRange(32 + NgKeySet.NG_KEYS_TOTAL_BYTES, bytes.size)
+                saveAesKey(a)
+                saveNgParts(keysBytes = k, tablesBytes = t)
+                "Kunci AES-256 + paket kunci & tabel NG aktif!"
+            }
+            bytes.size in 306256..306336 -> {
                 unpackRawPayload(bytes)
             }
             else -> {
-                // Coba deteksi apakah file teks berisi hex AES atau JSON
-                val txt = bytes.decodeToString().trim()
-                if (txt.startsWith("{")) {
-                    val bundle = json.decodeFromString<JsonKeyBundle>(txt)
-                    return importJsonBundle(bundle)
+                // Cek apakah file teks (.txt / .dat / lainnya) berisi JSON atau hex/Base64 AES
+                if (bytes.size <= 16384) {
+                    val txt = runCatching { bytes.decodeToString().trim() }.getOrNull()
+                    if (!txt.isNullOrEmpty()) {
+                        if (txt.startsWith("{")) {
+                            val bundle = json.decodeFromString<JsonKeyBundle>(txt)
+                            return importJsonBundle(bundle)
+                        }
+                        val hexParsed = AesCipher.parseKeyInput(txt)
+                        if (hexParsed != null) {
+                            saveAesKey(hexParsed)
+                            return@runCatching "Kunci AES (${hexParsed.size * 8}-bit) dari $fileName tersimpan."
+                        }
+                        val hexToken = Regex("(?:0x)?([0-9a-fA-F]{64})").find(txt)?.groupValues?.getOrNull(1)
+                        if (hexToken != null) {
+                            val parsedToken = AesCipher.parseKeyInput(hexToken)
+                            if (parsedToken != null) {
+                                saveAesKey(parsedToken)
+                                return@runCatching "Kunci AES (256-bit) diekstrak dari teks $fileName."
+                            }
+                        }
+                    }
                 }
-                val hexParsed = AesCipher.parseKeyInput(txt)
-                if (hexParsed != null) {
-                    saveAesKey(hexParsed)
-                    return@runCatching "Kunci AES (${hexParsed.size * 8}-bit) dari teks $fileName tersimpan."
+                if (lower == "magic.dat" || lower.endsWith(".dat")) {
+                    return importMagicDat(bytes)
                 }
-                error("Ukuran file tidak dikenali (${bytes.size} byte). Gunakan kunci AES (32 B), ng_keys (27.472 B), ng_decrypt_tables (278.528 B), magic.dat, JSON, atau ZIP.")
+                error("Ukuran/format file tidak dikenali (${bytes.size} byte). Gunakan kunci AES (32 B / hex), ng_keys (27.472 B), ng_decrypt_tables (278.528 B), magic.dat, JSON, atau ZIP.")
             }
         }
     }
@@ -226,43 +249,56 @@ class KeyStoreManager(private val context: Context) {
 
     /**
      * Membongkar file CodeWalker magic.dat.
-     * Format CodeWalker:
-     * 1. Raw Deflate -> AES-256-ECB (dengan PC_AES_KEY) -> XOR stream DotNetRandom(seed)
-     * 2. Payload hasil dekripsi (~306.256 - 306.272 byte) berisi PC_LUT (256 B) / PC_NG_KEYS (27.472 B) / PC_NG_DECRYPT_TABLES (278.528 B).
+     * Format standar CodeWalker:
+     * 1. Unmask 4 stream DotNetRandom(JenkHash(PC_AES_KEY)) dengan pengurangan byte
+     * 2. AES-256-ECB decrypt (menggunakan PC_AES_KEY)
+     * 3. Raw Deflate inflate -> ~306 KB payload (PC_LUT / PC_NG_KEYS / PC_NG_DECRYPT_TABLES)
      */
     fun importMagicDat(raw: ByteArray): Result<String> = runCatching {
-        if (raw.size in 306256..306304) {
+        if (raw.size in 306256..306336) {
             return@runCatching unpackRawPayload(raw)
         }
-        val aes = aesKey ?: error("Impor kunci AES (PC_AES_KEY) terlebih dahulu untuk membuka magic.dat.")
-        val seed = dotnetByteArrayHashSeed(aes)
+        val aes = aesKey ?: error(
+            "File .dat ini tampak terenkripsi (seperti magic.dat, ukuran ${raw.size} byte). " +
+                "Impor kunci AES 256-bit (hex / gtav_aes_key.dat) terlebih dahulu untuk membukanya."
+        )
         val candidates = mutableListOf<ByteArray>()
 
-        // Jalur 1: raw -> AES decrypt -> inflate -> XOR DotNetRandom (atau sebaliknya)
-        runCatching {
-            val dec = AesCipher.decryptAesEcb(raw, aes, rounds = 1)
-            val inf = rawInflate(dec)
-            candidates += inf
-            candidates += xorWithDotNetRandom(inf, seed)
+        // Jalur utama CodeWalker: unmask 4 stream DotNetRandom(JenkHash(aes)) -> AES-ECB -> rawInflate
+        val jenkSeed = jenkHashRaw(aes)
+        for (rounds in listOf(1, aesRounds).distinct()) {
+            runCatching {
+                val unmasked = unmaskCodeWalkerMagic(raw, jenkSeed)
+                val dec = AesCipher.decryptAesEcb(unmasked, aes, rounds = rounds)
+                candidates += rawInflate(dec)
+            }
+            runCatching {
+                val dec = AesCipher.decryptAesEcb(raw, aes, rounds = rounds)
+                val inf = rawInflate(dec)
+                candidates += inf
+                candidates += unmaskCodeWalkerMagic(inf, jenkSeed)
+            }
         }
-        // Jalur 2: raw -> inflate -> AES decrypt -> XOR DotNetRandom
-        runCatching {
-            val inf = rawInflate(raw)
-            candidates += inf
-            val dec = AesCipher.decryptAesEcb(inf, aes, rounds = 1)
-            candidates += dec
-            candidates += xorWithDotNetRandom(dec, seed)
-        }
-        // Jalur 3: raw -> XOR DotNetRandom -> AES decrypt -> inflate
-        runCatching {
-            val xored = xorWithDotNetRandom(raw, seed)
-            val dec = AesCipher.decryptAesEcb(xored, aes, rounds = 1)
-            candidates += dec
-            candidates += rawInflate(dec)
+
+        // Jalur cadangan (variasi XOR DotNetRandom)
+        val seed31 = dotnetByteArrayHashSeed(aes)
+        for (s in listOf(jenkSeed, seed31).distinct()) {
+            runCatching {
+                val xored = xorWithDotNetRandom(raw, s)
+                val dec = AesCipher.decryptAesEcb(xored, aes, rounds = 1)
+                candidates += dec
+                candidates += rawInflate(dec)
+            }
+            runCatching {
+                val inf = rawInflate(raw)
+                val dec = AesCipher.decryptAesEcb(inf, aes, rounds = 1)
+                candidates += dec
+                candidates += xorWithDotNetRandom(dec, s)
+            }
         }
 
         val valid = candidates.firstOrNull { it.size >= 306256 }
-            ?: error("Gagal membongkar magic.dat. Pastikan PC_AES_KEY sesuai dengan versi magic.dat ini.")
+            ?: error("Gagal membongkar magic.dat. Pastikan kunci AES (PC_AES_KEY) cocok dengan file .dat ini.")
         unpackRawPayload(valid)
     }
 
@@ -332,36 +368,60 @@ class KeyStoreManager(private val context: Context) {
     }
 
     private fun unpackRawPayload(payload: ByteArray): String {
-        // Coba tata letak standar CodeWalker:
-        // Variasi A: [NG_KEYS (27472)] [NG_TABLES (278528)] [LUT (256)]
-        // Variasi B: [LUT (256)] [NG_KEYS (27472)] [NG_TABLES (278528)]
         val kLen = NgKeySet.NG_KEYS_TOTAL_BYTES
         val tLen = NgKeySet.NG_TABLES_TOTAL_BYTES
-        val baseOff = if (payload.size >= 306272) 16 else 0 // beberapa dump menyertakan header 16-byte
 
-        // Cek jika LUT ada di awal (offset baseOff + 65..90 == 'a'..'z')
-        val lutAtStart = baseOff + 256 <= payload.size &&
-            payload[baseOff + 'A'.code].toInt() == 'a'.code &&
-            payload[baseOff + 'Z'.code].toInt() == 'z'.code
+        fun hasLutAt(off: Int): Boolean =
+            off + 256 <= payload.size &&
+                payload[off + 'A'.code].toInt() == 'a'.code &&
+                payload[off + 'Z'.code].toInt() == 'z'.code
 
+        var extractedAes: ByteArray? = null
         val lut: ByteArray
         val keys: ByteArray
         val tables: ByteArray
-        if (lutAtStart) {
-            lut = payload.copyOfRange(baseOff, baseOff + 256)
-            keys = payload.copyOfRange(baseOff + 256, baseOff + 256 + kLen)
-            tables = payload.copyOfRange(baseOff + 256 + kLen, baseOff + 256 + kLen + tLen)
-        } else {
-            keys = payload.copyOfRange(baseOff, baseOff + kLen)
-            tables = payload.copyOfRange(baseOff + kLen, baseOff + kLen + tLen)
-            lut = if (baseOff + kLen + tLen + 256 <= payload.size) {
-                payload.copyOfRange(baseOff + kLen + tLen, baseOff + kLen + tLen + 256)
-            } else {
-                NgKeySet.defaultLut()
+
+        when {
+            hasLutAt(32) && 32 + 256 + kLen + tLen <= payload.size -> {
+                extractedAes = payload.copyOfRange(0, 32)
+                lut = payload.copyOfRange(32, 32 + 256)
+                keys = payload.copyOfRange(32 + 256, 32 + 256 + kLen)
+                tables = payload.copyOfRange(32 + 256 + kLen, 32 + 256 + kLen + tLen)
+            }
+            hasLutAt(16) && 16 + 256 + kLen + tLen <= payload.size -> {
+                lut = payload.copyOfRange(16, 16 + 256)
+                keys = payload.copyOfRange(16 + 256, 16 + 256 + kLen)
+                tables = payload.copyOfRange(16 + 256 + kLen, 16 + 256 + kLen + tLen)
+            }
+            hasLutAt(0) && 256 + kLen + tLen <= payload.size -> {
+                lut = payload.copyOfRange(0, 256)
+                keys = payload.copyOfRange(256, 256 + kLen)
+                tables = payload.copyOfRange(256 + kLen, 256 + kLen + tLen)
+            }
+            payload.size >= 32 + kLen + tLen + 256 && hasLutAt(32 + kLen + tLen) -> {
+                extractedAes = payload.copyOfRange(0, 32)
+                keys = payload.copyOfRange(32, 32 + kLen)
+                tables = payload.copyOfRange(32 + kLen, 32 + kLen + tLen)
+                lut = payload.copyOfRange(32 + kLen + tLen, 32 + kLen + tLen + 256)
+            }
+            else -> {
+                val baseOff = if (payload.size >= 306272) 16 else 0
+                keys = payload.copyOfRange(baseOff, baseOff + kLen)
+                tables = payload.copyOfRange(baseOff + kLen, baseOff + kLen + tLen)
+                lut = if (baseOff + kLen + tLen + 256 <= payload.size) {
+                    payload.copyOfRange(baseOff + kLen + tLen, baseOff + kLen + tLen + 256)
+                } else {
+                    NgKeySet.defaultLut()
+                }
             }
         }
+        extractedAes?.let { saveAesKey(it) }
         saveNgParts(keysBytes = keys, tablesBytes = tables, lutBytes = lut)
-        return "Berhasil membongkar & mengaktifkan 101 kunci NG + tabel dekripsi (306 KB)!"
+        return if (extractedAes != null) {
+            "Berhasil membongkar AES-256 + 101 kunci NG + tabel dekripsi!"
+        } else {
+            "Berhasil membongkar & mengaktifkan 101 kunci NG + tabel dekripsi (306 KB)!"
+        }
     }
 
     private fun saveAesKey(bytes: ByteArray) {
@@ -427,6 +487,39 @@ class KeyStoreManager(private val context: Context) {
             InflaterInputStream(ByteArrayInputStream(data), inflater).use { it.readBytes() }
         } finally {
             inflater.end()
+        }
+    }
+
+    private fun jenkHashRaw(data: ByteArray): Int {
+        var h = 0u
+        for (b in data) {
+            h += (b.toInt() and 0xFF).toUInt()
+            h += (h shl 10)
+            h = h xor (h shr 6)
+        }
+        h += (h shl 3)
+        h = h xor (h shr 11)
+        h += (h shl 15)
+        return h.toInt()
+    }
+
+    private fun unmaskCodeWalkerMagic(data: ByteArray, seed: Int): ByteArray {
+        val rng = DotNetRandom(seed)
+        val rb1 = ByteArray(data.size)
+        val rb2 = ByteArray(data.size)
+        val rb3 = ByteArray(data.size)
+        val rb4 = ByteArray(data.size)
+        rng.nextBytes(rb1)
+        rng.nextBytes(rb2)
+        rng.nextBytes(rb3)
+        rng.nextBytes(rb4)
+        return ByteArray(data.size) { i ->
+            val v = (data[i].toInt() and 0xFF) -
+                (rb1[i].toInt() and 0xFF) -
+                (rb2[i].toInt() and 0xFF) -
+                (rb3[i].toInt() and 0xFF) -
+                (rb4[i].toInt() and 0xFF)
+            (v and 0xFF).toByte()
         }
     }
 

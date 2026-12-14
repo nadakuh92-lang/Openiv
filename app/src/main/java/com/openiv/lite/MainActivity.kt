@@ -373,6 +373,7 @@ fun OpenIvRoot(
                                 oivTargetRpfLauncher.launch(arrayOf("*/*"))
                             },
                             onCreateNewRpfForTask = { viewModel.buildNewRpfFromOivTask(it) },
+                            onExportAddFile = { viewModel.exportOivAddFile(it) },
                             onAutoInstallToGameFolder = {
                                 if (state.hasStorageAccess) {
                                     viewModel.openFileBrowser(FileBrowserMode.GAME_DIR)

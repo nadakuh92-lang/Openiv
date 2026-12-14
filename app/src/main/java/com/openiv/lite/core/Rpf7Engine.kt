@@ -519,7 +519,8 @@ object Rpf7Engine {
 
         fun cloneDir(dir: RpfEntry.Directory, isRoot: Boolean): FlatNode {
             val node = FlatNode(kind = 0, name = if (isRoot) "" else dir.name)
-            for (c in dir.children) {
+            val sortedChildren = dir.children.sortedBy { it.name.lowercase() }
+            for (c in sortedChildren) {
                 when (c) {
                     is RpfEntry.Directory -> node.children += cloneDir(c, false)
                     is RpfEntry.Binary -> {

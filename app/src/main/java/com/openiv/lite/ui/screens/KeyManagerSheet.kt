@@ -231,7 +231,7 @@ fun KeyManagerDialog(
                         ) {
                             Text("2. Impor File Kunci AES & NG", style = MaterialTheme.typography.titleSmall)
                             Text(
-                                text = "Mendukung magic.dat (CodeWalker), keys.json, ZIP keypack, atau file biner terpisah (pc_aes_key.bin, pc_ng_keys.bin, pc_ng_decrypt_tables.bin, pc_lut.bin).",
+                                text = "Mendukung file .dat (gtav_aes_key.dat, key.dat, magic.dat), keys.json, ZIP keypack, atau file biner terpisah (pc_aes_key.bin, pc_ng_keys.bin, pc_ng_decrypt_tables.bin, pc_lut.bin).",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -248,7 +248,7 @@ fun KeyManagerDialog(
                                 ) {
                                     Icon(Icons.Filled.FileOpen, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(6.dp))
-                                    Text("Impor Kunci / magic.dat")
+                                    Text("Impor Kunci (.dat / .bin / .json)")
                                 }
                             }
                             OutlinedButton(

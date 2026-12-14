@@ -38,6 +38,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.openiv.lite.core.OivAddModFile
 import com.openiv.lite.core.OivArchiveTask
 import com.openiv.lite.ui.OpenIvUiState
 import com.openiv.lite.ui.theme.JetBrainsMonoFontFamily
@@ -49,6 +50,7 @@ fun OivInstallerScreen(
     onExportModsZip: () -> Unit,
     onInstallTaskToRpf: (OivArchiveTask) -> Unit,
     onCreateNewRpfForTask: (OivArchiveTask) -> Unit,
+    onExportAddFile: (OivAddModFile) -> Unit,
     onAutoInstallToGameFolder: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -78,7 +80,7 @@ fun OivInstallerScreen(
                     ) {
                         Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("File mods/ (.zip)")
+                        Text("Ekspor File (${pkg.modsAdds.size})")
                     }
                 }
             }
@@ -106,7 +108,7 @@ fun OivInstallerScreen(
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "Pilih file .oiv untuk melihat metadata, isi mod, dan menginstalnya ke .rpf target (mendukung RPF OPEN, AES, & NG).",
+                    text = "Pilih file .oiv untuk melihat metadata, isi mod, dan menginstalnya ke .rpf target maupun dlc.rpf (mendukung RPF OPEN, AES, & NG).",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -134,10 +136,39 @@ fun OivInstallerScreen(
                         Text(pkg.description, style = MaterialTheme.typography.bodyMedium)
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            text = "File ke mods/: ${pkg.modsAdds.size} • Target RPF: ${pkg.archiveTasks.size}",
+                            text = "File tambahan: ${pkg.modsAdds.size} • Target RPF: ${pkg.archiveTasks.size}",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary
                         )
+                    }
+                }
+
+                pkg.modsAdds.filter { it.destination.endsWith(".rpf", ignoreCase = true) }.forEach { addRpf ->
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Text(
+                                text = "📦 ${addRpf.destination}",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontFamily = JetBrainsMonoFontFamily
+                            )
+                            Text(
+                                text = "File RPF siap pakai (${addRpf.source})",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            OutlinedButton(
+                                onClick = { onExportAddFile(addRpf) },
+                                enabled = !state.isBusy
+                            ) {
+                                Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Ekspor RPF (OPEN)")
+                            }
+                        }
                     }
                 }
 

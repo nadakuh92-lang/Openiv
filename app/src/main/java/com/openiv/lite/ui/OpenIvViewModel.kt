@@ -18,6 +18,7 @@ import com.openiv.lite.core.Gxt2Codec
 import com.openiv.lite.core.Gxt2Document
 import com.openiv.lite.core.MemoryByteSource
 import com.openiv.lite.core.Mesh3dParser
+import com.openiv.lite.core.OivAddModFile
 import com.openiv.lite.core.OivArchiveTask
 import com.openiv.lite.core.OivInstaller
 import com.openiv.lite.core.OivPackage
@@ -1308,17 +1309,63 @@ class OpenIvViewModel(application: Application) : AndroidViewModel(application) 
     fun exportOivModsZip() {
         val pkg = _uiState.value.oivPackage ?: return
         viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, oivLog = it.oivLog + "\n⏳ Mengemas file paket OIV ke ZIP...") }
             val res = withContext(Dispatchers.IO) {
                 runCatching {
                     val items = pkg.modsAdds.mapNotNull { a ->
                         val d = OivInstaller.findContent(pkg.entries, a.source) ?: return@mapNotNull null
-                        ZipItem("mods/" + a.destination.replace(Regex("^mods/", RegexOption.IGNORE_CASE), ""), d)
+                        val cleanDst = a.destination.replace('\\', '/').trimStart('/')
+                            .replace(Regex("^mods/", RegexOption.IGNORE_CASE), "")
+                            .replace(Regex("^x64/", RegexOption.IGNORE_CASE), "android/")
+                        val fn = cleanDst.substringAfterLast('/')
+                        val outData = OivInstaller.maybeDecryptRpfBytes(fn, d, keyStore) { line ->
+                            _uiState.update { st -> st.copy(oivLog = st.oivLog + "\n" + line) }
+                        }
+                        ZipItem(cleanDst, outData)
                     }
-                    require(items.isNotEmpty()) { "Konten mods/ tidak ditemukan." }
+                    require(items.isNotEmpty()) { "Konten tambahan tidak ditemukan." }
                     DeviceStorage.saveExport(app, "oiv_mods_folder.zip", BinaryUtils.zipBuild(items))
                 }
             }
-            setStatus(res.fold({ "✅ Tersimpan: $it" }, { "❌ ${it.message}" }))
+            _uiState.update { st ->
+                st.copy(
+                    isBusy = false,
+                    statusMessage = res.fold({ "✅ Tersimpan: $it" }, { "❌ ${it.message}" }),
+                    oivLog = res.fold(
+                        onSuccess = { p -> st.oivLog + "\n✅ ZIP diekspor ke $p" },
+                        onFailure = { e -> st.oivLog + "\n❌ ${e.message}" }
+                    )
+                )
+            }
+        }
+    }
+
+    fun exportOivAddFile(item: OivAddModFile) {
+        val pkg = _uiState.value.oivPackage ?: return
+        val fn = item.destination.substringAfterLast('/').ifEmpty { "dlc.rpf" }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, oivLog = it.oivLog + "\n▶ Mengekspor $fn...") }
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    val raw = OivInstaller.findContent(pkg.entries, item.source)
+                        ?: error("File '${item.source}' tidak ditemukan di dalam paket .OIV.")
+                    val finalBytes = OivInstaller.maybeDecryptRpfBytes(fn, raw, keyStore) { line ->
+                        _uiState.update { st -> st.copy(oivLog = st.oivLog + "\n" + line) }
+                    }
+                    val outZip = fn.replace(Regex("\\.rpf$", RegexOption.IGNORE_CASE), "") + "_oiv.zip"
+                    DeviceStorage.saveExport(app, outZip, BinaryUtils.zipBuild(listOf(ZipItem(fn, finalBytes))))
+                }
+            }
+            _uiState.update { st ->
+                st.copy(
+                    isBusy = false,
+                    statusMessage = res.fold({ "✅ Tersimpan: $it" }, { "❌ ${it.message}" }),
+                    oivLog = res.fold(
+                        onSuccess = { p -> st.oivLog + "\n✅ Selesai: $p" },
+                        onFailure = { e -> st.oivLog + "\n❌ ${e.message}" }
+                    )
+                )
+            }
         }
     }
 

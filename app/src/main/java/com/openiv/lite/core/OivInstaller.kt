@@ -64,11 +64,25 @@ object OivInstaller {
         return false
     }
 
+    private fun isDlcCreationTask(relPath: String, el: Element): Boolean {
+        if (createIfNotExist(el)) return true
+        val norm = relPath.replace('\\', '/').lowercase()
+        if (!norm.contains("dlcpacks/") || !norm.endsWith("/dlc.rpf")) return false
+        val kids = el.childNodes
+        for (i in 0 until kids.length) {
+            val c = kids.item(i) as? Element ?: continue
+            val t = c.tagName.lowercase()
+            if (t == "xml" || t == "text" || t == "delete") return false
+        }
+        return true
+    }
+
     fun parsePackage(zipBytes: ByteArray): OivPackage {
         val entries = BinaryUtils.zipRead(ByteArrayInputStream(zipBytes))
-        val assembly = entries.firstOrNull { it.path.equals("assembly.xml", ignoreCase = true) }
-            ?: throw IllegalArgumentException("assembly.xml tidak ditemukan di dalam paket .OIV.")
-        val xmlStr = BinaryUtils.textOf(assembly.data)
+        val assembly = entries.firstOrNull {
+            it.path.trimStart('/').equals("assembly.xml", ignoreCase = true)
+        } ?: throw IllegalArgumentException("assembly.xml tidak ditemukan di dalam paket .OIV.")
+        val xmlStr = BinaryUtils.textOf(assembly.data).trimStart()
         val doc = DocumentBuilderFactory.newInstance().apply {
             isNamespaceAware = false
         }.newDocumentBuilder().parse(ByteArrayInputStream(xmlStr.toByteArray(StandardCharsets.UTF_8)))
@@ -88,19 +102,22 @@ object OivInstaller {
         val adds = mutableListOf<OivAddModFile>()
         val tasks = mutableListOf<OivArchiveTask>()
         val contentList = doc.getElementsByTagName("content")
-        if (contentList.length > 0) {
-            val content = contentList.item(0) as Element
+        for (cIdx in 0 until contentList.length) {
+            val content = contentList.item(cIdx) as? Element ?: continue
             val children = content.childNodes
             for (i in 0 until children.length) {
                 val el = children.item(i) as? Element ?: continue
                 when (el.tagName.lowercase()) {
                     "add" -> {
-                        val src = el.getAttribute("source").takeIf { it.isNotBlank() } ?: el.textContent.trim()
+                        val src = el.getAttribute("source").trim().takeIf { it.isNotBlank() }
+                            ?: el.textContent.trim()
                         val dst = el.textContent.trim().replace('\\', '/').trimStart('/')
-                        adds += OivAddModFile(src, dst)
+                        if (dst.isNotEmpty()) {
+                            adds += OivAddModFile(src, dst)
+                        }
                     }
                     "archive" -> {
-                        val path = el.getAttribute("path").ifBlank { "archive.rpf" }
+                        val path = el.getAttribute("path").trim().ifBlank { "archive.rpf" }
                         var ops = 0
                         for (opTag in listOf("add", "delete", "xml", "text", "archive")) {
                             ops += el.getElementsByTagName(opTag).length
@@ -123,12 +140,15 @@ object OivInstaller {
 
     fun findContent(entries: List<ZipItem>, src: String?): ByteArray? {
         if (src.isNullOrBlank()) return null
-        val clean = src.replace('\\', '/').trimStart('/').lowercase()
-        val candidates = listOf(if (clean.startsWith("content/")) clean else "content/$clean", clean)
+        val clean = src.trim().replace('\\', '/').trimStart('/').lowercase()
+        val candidates = listOf(
+            if (clean.startsWith("content/")) clean else "content/$clean",
+            clean
+        )
         for (c in candidates) {
-            entries.firstOrNull { it.path.lowercase() == c }?.let { return it.data }
+            entries.firstOrNull { it.path.trimStart('/').lowercase() == c }?.let { return it.data }
         }
-        return entries.firstOrNull { it.path.lowercase().endsWith("/$clean") }?.data
+        return entries.firstOrNull { it.path.trimStart('/').lowercase().endsWith("/$clean") }?.data
     }
 
     private fun pickEntry(list: List<RpfEntry>, name: String, dirOnly: Boolean): RpfEntry? {
@@ -144,7 +164,8 @@ object OivInstaller {
         for (p in parts) {
             var sub = pickEntry(cur.children, p, dirOnly = true) as? RpfEntry.Directory
             if (sub == null) {
-                sub = RpfEntry.Directory(aliasNames(p).last())
+                // Pertahankan nama folder asli di dalam RPF (mis. x64 di dlc.rpf agar sesuai content.xml)
+                sub = RpfEntry.Directory(p)
                 cur.children += sub
             }
             cur = sub
@@ -164,9 +185,10 @@ object OivInstaller {
     }
 
     private fun patchXml(xmlString: String, op: Element, log: (String) -> Unit): String {
+        val cleanXml = xmlString.trimStart()
         val factory = DocumentBuilderFactory.newInstance()
         val doc = factory.newDocumentBuilder()
-            .parse(ByteArrayInputStream(xmlString.toByteArray(StandardCharsets.UTF_8)))
+            .parse(ByteArrayInputStream(cleanXml.toByteArray(StandardCharsets.UTF_8)))
         val xpath = XPathFactory.newInstance().newXPath()
 
         val children = op.childNodes
@@ -187,7 +209,17 @@ object OivInstaller {
                         val first = o.getAttribute("append").equals("first", ignoreCase = true)
                         val oKids = o.childNodes
                         for (k in 0 until oKids.length) {
-                            val imported = doc.importNode(oKids.item(k), true)
+                            val srcNode = oKids.item(k)
+                            if (srcNode.nodeType == Node.ELEMENT_NODE) {
+                                val srcElem = srcNode as Element
+                                val txt = srcElem.textContent?.trim()
+                                val dup = !txt.isNullOrEmpty() && (0 until n.childNodes.length).any { idx ->
+                                    val ex = n.childNodes.item(idx) as? Element ?: return@any false
+                                    ex.tagName == srcElem.tagName && ex.textContent?.trim().equals(txt, ignoreCase = true)
+                                }
+                                if (dup) continue
+                            }
+                            val imported = doc.importNode(srcNode, true)
                             if (first && n.firstChild != null) {
                                 n.insertBefore(imported, n.firstChild)
                             } else {
@@ -226,6 +258,7 @@ object OivInstaller {
 
         val tf = TransformerFactory.newInstance().newTransformer().apply {
             setOutputProperty(OutputKeys.OMIT_XML_DECLARATION, "no")
+            setOutputProperty(OutputKeys.ENCODING, "UTF-8")
         }
         val sw = StringWriter()
         tf.transform(DOMSource(doc), StreamResult(sw))
@@ -244,7 +277,8 @@ object OivInstaller {
             val op = children.item(i) as? Element ?: continue
             when (op.tagName.lowercase()) {
                 "add" -> {
-                    val src = op.getAttribute("source").takeIf { it.isNotBlank() } ?: op.textContent.trim()
+                    val src = op.getAttribute("source").trim().takeIf { it.isNotBlank() }
+                        ?: op.textContent.trim()
                     val dst = op.textContent.trim().replace('\\', '/').trimStart('/')
                     val b = findContent(entries, src)
                     if (b == null) {
@@ -256,10 +290,11 @@ object OivInstaller {
                     val fn = parts.last()
                     val dir = ensureDir(layer.archive.root, parts.dropLast(1))
                     dir.children.removeAll { it.name.equals(fn, ignoreCase = true) }
-                    val newEntry = Rpf7Engine.entryFromBytes(fn, b)
+                    val finalData = maybeDecryptRpfBytes(fn, b, keyStore, log)
+                    val newEntry = Rpf7Engine.entryFromBytes(fn, finalData)
                     dir.children += newEntry
-                    layer.modified[newEntry] = b
-                    log("✔ <add> $dst (%,d byte)".format(b.size))
+                    layer.modified[newEntry] = finalData
+                    log("✔ <add> $dst (%,d byte)".format(finalData.size))
                 }
                 "delete" -> {
                     val p = op.textContent.trim()
@@ -340,6 +375,48 @@ object OivInstaller {
         }
     }
 
+    /**
+     * Jika file .rpf (misalnya dlc.rpf) di dalam paket .OIV masih terenkripsi NG atau AES,
+     * otomatis konversi ke RPF OPEN (jika kunci tersedia) agar siap pakai di GTA 5 Android Port.
+     */
+    fun maybeDecryptRpfBytes(
+        fileName: String,
+        bytes: ByteArray,
+        keyStore: KeyStoreManager,
+        log: (String) -> Unit
+    ): ByteArray {
+        if (!fileName.endsWith(".rpf", ignoreCase = true) || bytes.size < 16) return bytes
+        if (BinaryUtils.i32le(bytes, 0) != 0x52504637) return bytes
+        return try {
+            val arch = Rpf7Engine.parseRpf(MemoryByteSource(bytes), fileName, keyStore)
+            if (arch.encryption == RpfEncryption.OPEN || arch.encryption == RpfEncryption.NONE) {
+                bytes
+            } else {
+                log("🔓 Mengonversi $fileName (${arch.encryption.label}) → OPEN...")
+                val layer = RpfLayer(arch)
+                val out = File.createTempFile("oiv_dec_", ".rpf")
+                try {
+                    Rpf7Engine.decryptArchiveToOpen(layer, decryptNestedRpfs = true, keyStore = keyStore, outputFile = out)
+                    out.readBytes()
+                } finally {
+                    out.delete()
+                }
+            }
+        } catch (e: RpfEncryptionException) {
+            log("⚠️ $fileName terenkripsi ${e.encryption.label} dan kuncinya belum dimuat. Disalin apa adanya.")
+            bytes
+        } catch (_: Throwable) {
+            bytes
+        }
+    }
+
+    private fun prefersAndroidAlias(gameRoot: File): Boolean {
+        if (File(gameRoot, "android").isDirectory) return true
+        val upd = File(gameRoot, "update")
+        if (upd.isDirectory && File(upd, "android").isDirectory && !File(upd, "x64").isDirectory) return true
+        return false
+    }
+
     private fun resolveDevicePath(root: File, rel: String, mustExist: Boolean, aliasNew: Boolean): File? {
         var cur = root
         val parts = rel.replace('\\', '/').split('/').filter { it.isNotEmpty() }
@@ -367,6 +444,35 @@ object OivInstaller {
         return cur
     }
 
+    private fun resolveGameRelative(
+        gameRoot: File,
+        rawRel: String,
+        mustExist: Boolean,
+        aliasNew: Boolean
+    ): File? {
+        val clean = rawRel.replace('\\', '/').trimStart('/')
+        val hasModsDir = File(gameRoot, "mods").isDirectory
+        val strippedMods = clean.replace(Regex("^mods/", RegexOption.IGNORE_CASE), "")
+
+        // Jika path diawali mods/ tetapi di HP tidak ada folder mods/ (umum pada GTA 5 Android Port),
+        // arahkan langsung ke folder gameRoot (mis. update/update.rpf & update/android/dlcpacks/...).
+        if (clean.startsWith("mods/", ignoreCase = true)) {
+            if (hasModsDir) {
+                val inMods = resolveDevicePath(gameRoot, clean, mustExist = true, aliasNew = aliasNew)
+                if (inMods != null) return inMods
+            }
+            val directExisting = resolveDevicePath(gameRoot, strippedMods, mustExist = true, aliasNew = aliasNew)
+            if (directExisting != null) return directExisting
+            return if (mustExist) {
+                null
+            } else {
+                val useRel = if (hasModsDir) clean else strippedMods
+                resolveDevicePath(gameRoot, useRel, mustExist = false, aliasNew = aliasNew)
+            }
+        }
+        return resolveDevicePath(gameRoot, clean, mustExist = mustExist, aliasNew = aliasNew)
+    }
+
     fun installToGameFolder(
         pkg: OivPackage,
         gameRoot: File,
@@ -374,36 +480,42 @@ object OivInstaller {
         log: (String) -> Unit
     ): Int {
         var ok = 0
+        val useAndroidAlias = prefersAndroidAlias(gameRoot)
         log("▶ Folder game: ${gameRoot.absolutePath}")
+
         for (task in pkg.archiveTasks) {
             val rel = task.path.replace('\\', '/').trimStart('/')
-            var target = resolveDevicePath(gameRoot, rel, mustExist = true, aliasNew = false)
+            var target = resolveGameRelative(gameRoot, rel, mustExist = true, aliasNew = false)
             var made = false
             if (target == null) {
-                if (!createIfNotExist(task.element)) {
+                if (!isDlcCreationTask(rel, task.element)) {
                     log("⚠️ Tidak ditemukan di folder game: $rel")
                     continue
                 }
-                target = resolveDevicePath(gameRoot, rel, mustExist = false, aliasNew = true)!!
+                target = resolveGameRelative(gameRoot, rel, mustExist = false, aliasNew = useAndroidAlias)
+                if (target == null) {
+                    log("⚠️ Path target tidak valid: $rel")
+                    continue
+                }
                 made = true
             }
             val tail = target.absolutePath.removePrefix(gameRoot.absolutePath.trimEnd('/') + "/")
             if (!tail.equals(rel, ignoreCase = true)) {
-                log("🔁 Nama disesuaikan: $rel → $tail")
+                log("🔁 Path disesuaikan: $rel → $tail")
             }
             try {
                 if (made) {
-                    log("✨ Membuat RPF baru (createIfNotExist): $tail")
+                    log("✨ Membuat RPF baru: $tail")
                     val layer = RpfLayer(Rpf7Engine.createEmpty(target.name))
                     runOps(layer, task.element, pkg.entries, keyStore, log)
                     log("⏳ Membangun RPF...")
                     DeviceStorage.atomicWriteFile(target) { tmp ->
                         Rpf7Engine.rebuildToFile(layer, tmp, keyStore)
                     }
-                    log("✅ Dibuat: $rel")
+                    log("✅ Dibuat: $tail")
                     ok++
                 } else {
-                    log("▶ $rel (%.1f MB)".format(target.length() / 1048576.0))
+                    log("▶ $tail (%.1f MB)".format(target.length() / 1048576.0))
                     val arch = Rpf7Engine.parseRpf(FileByteSource(target), target.name, keyStore)
                     if (arch.encryption != RpfEncryption.OPEN && arch.encryption != RpfEncryption.NONE) {
                         log("🔓 Mendekripsi arsip (${arch.encryption.label})...")
@@ -420,7 +532,7 @@ object OivInstaller {
                     DeviceStorage.atomicWriteFile(target) { tmp ->
                         Rpf7Engine.rebuildToFile(layer, tmp, keyStore)
                     }
-                    log("✅ Terinstal: $rel")
+                    log("✅ Terinstal: $tail")
                     ok++
                 }
             } catch (e: Exception) {
@@ -429,30 +541,35 @@ object OivInstaller {
         }
 
         for (a in pkg.modsAdds) {
-            val data = findContent(pkg.entries, a.source)
-            if (data == null) {
+            val rawData = findContent(pkg.entries, a.source)
+            if (rawData == null) {
                 log("⚠️ Sumber tidak ada: ${a.source}")
                 continue
             }
-            val rel = "mods/" + a.destination.replace(Regex("^mods/", RegexOption.IGNORE_CASE), "")
-            val target = resolveDevicePath(gameRoot, rel, mustExist = false, aliasNew = false) ?: continue
+            val dstClean = a.destination.replace('\\', '/').trimStart('/')
+            val target = resolveGameRelative(gameRoot, dstClean, mustExist = false, aliasNew = useAndroidAlias) ?: continue
+            val tail = target.absolutePath.removePrefix(gameRoot.absolutePath.trimEnd('/') + "/")
+            if (!tail.equals(dstClean, ignoreCase = true)) {
+                log("🔁 Path disesuaikan: $dstClean → $tail")
+            }
             try {
+                val finalData = maybeDecryptRpfBytes(target.name, rawData, keyStore, log)
                 if (target.exists()) {
                     val bak = File(target.parentFile, "${target.name}.bak")
                     if (DeviceStorage.copyBackupOnce(target, bak)) {
                         log("💾 Backup: ${bak.name}")
                     }
                 }
-                DeviceStorage.atomicWriteBytes(target, data)
-                log("✅ Ditulis: $rel")
+                DeviceStorage.atomicWriteBytes(target, finalData)
+                log("✅ Ditulis: $tail (%,d byte)".format(finalData.size))
                 ok++
             } catch (e: Exception) {
-                log("❌ $rel: ${e.message}")
+                log("❌ $dstClean: ${e.message}")
             }
         }
 
         log(
-            if (ok > 0) "🎉 Selesai: $ok item terinstal. Backup asli: file .bak di samping tiap RPF."
+            if (ok > 0) "🎉 Selesai: $ok item terinstal. Backup asli: file .bak di samping tiap file."
             else "Tidak ada yang terinstal."
         )
         return ok
