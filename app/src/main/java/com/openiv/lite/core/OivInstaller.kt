@@ -131,13 +131,36 @@ data class OivPackage(
     val archiveTasks: List<OivArchiveTask>
 )
 
+data class OivInstallResult(
+    val installedCount: Int,
+    val failedCount: Int,
+    val notFoundCount: Int,
+    val skippedCount: Int,
+    val errors: List<String> = emptyList()
+) {
+    val hasChanges: Boolean get() = installedCount > 0
+    val isCleanSuccess: Boolean get() = installedCount > 0 && failedCount == 0
+}
+
 object OivInstaller {
+
+    private data class OpStats(
+        var applied: Int = 0,
+        var missing: Int = 0,
+        var skipped: Int = 0
+    )
 
     private val ALIASES = listOf(Regex("^x64", RegexOption.IGNORE_CASE) to "android")
     private val OP_TAGS = setOf("add", "delete", "xml", "text", "archive")
 
-    private fun aliasNames(name: String): List<String> {
+    private fun aliasNames(name: String, exactSegmentOnly: Boolean = false): List<String> {
         val out = mutableListOf(name)
+        if (exactSegmentOnly) {
+            if (name.equals("x64", ignoreCase = true)) {
+                out += "android"
+            }
+            return out
+        }
         for ((re, replacement) in ALIASES) {
             if (re.containsMatchIn(name)) {
                 out += name.replace(re, replacement)
@@ -146,23 +169,74 @@ object OivInstaller {
         return out
     }
 
-    private fun createIfNotExist(el: Element): Boolean {
+    private fun hasChildDirIgnoreCase(dir: File, name: String): Boolean =
+        dir.listFiles()?.any { it.isDirectory && it.name.equals(name, ignoreCase = true) } == true
+
+    private fun hasChildFileIgnoreCase(dir: File, name: String): Boolean =
+        dir.listFiles()?.any { it.isFile && it.name.equals(name, ignoreCase = true) } == true
+
+    private fun isDirectGameRoot(dir: File): Boolean {
+        if (!dir.isDirectory) return false
+        return hasChildDirIgnoreCase(dir, "update") ||
+            hasChildDirIgnoreCase(dir, "android") ||
+            hasChildFileIgnoreCase(dir, "common.rpf") ||
+            hasChildFileIgnoreCase(dir, "x64a.rpf")
+    }
+
+    fun normalizeGameRootOrNull(selectedDir: File?): File? {
+        if (selectedDir == null || !selectedDir.isDirectory) return null
+        if (isDirectGameRoot(selectedDir)) return selectedDir
+
+        val subGame = selectedDir.listFiles()?.firstOrNull {
+            it.isDirectory && it.name.equals("game", ignoreCase = true)
+        }
+        if (subGame != null && isDirectGameRoot(subGame)) return subGame
+
+        val filesSub = selectedDir.listFiles()?.firstOrNull {
+            it.isDirectory && it.name.equals("files", ignoreCase = true)
+        }
+        val filesGame = filesSub?.listFiles()?.firstOrNull {
+            it.isDirectory && it.name.equals("game", ignoreCase = true)
+        }
+        if (filesGame != null && isDirectGameRoot(filesGame)) return filesGame
+
+        val modsDir = selectedDir.listFiles()?.firstOrNull {
+            it.isDirectory && it.name.equals("mods", ignoreCase = true)
+        }
+        if (modsDir != null && hasChildDirIgnoreCase(modsDir, "update")) return selectedDir
+
+        return null
+    }
+
+    fun validateAndNormalizeGameRoot(selectedDir: File, log: (String) -> Unit): File {
+        val resolved = normalizeGameRootOrNull(selectedDir)
+            ?: throw IllegalStateException(
+                "Folder '${selectedDir.name}' bukan folder game GTA V (tidak ditemukan folder 'update/' atau file game). Silakan pilih folder .../files/game."
+            )
+        if (resolved.absolutePath != selectedDir.absolutePath) {
+            log("📁 Folder game disesuaikan otomatis: ${selectedDir.name} → ${resolved.absolutePath}")
+        }
+        return resolved
+    }
+
+    private fun createIfNotExist(el: Element): Boolean? {
         val attrs = el.attributes
         for (i in 0 until attrs.length) {
             val a = attrs.item(i)
-            if (a.nodeName.equals("createIfNotExist", ignoreCase = true) &&
-                a.nodeValue.trim().equals("true", ignoreCase = true)
-            ) {
-                return true
+            if (a.nodeName.equals("createIfNotExist", ignoreCase = true)) {
+                return a.nodeValue.trim().equals("true", ignoreCase = true)
             }
         }
-        return false
+        return null
     }
 
     private fun isDlcCreationTask(relPath: String, el: Element): Boolean {
-        if (createIfNotExist(el)) return true
         val norm = relPath.replace('\\', '/').lowercase()
-        if (!norm.contains("dlcpacks/") || !norm.endsWith("/dlc.rpf")) return false
+        if (!norm.contains("dlcpacks/")) return false
+        val explicit = createIfNotExist(el)
+        if (explicit == false) return false
+        if (explicit == true) return true
+        if (!norm.endsWith("/dlc.rpf")) return false
         val kids = el.childNodes
         for (i in 0 until kids.length) {
             val c = kids.item(i) as? Element ?: continue
@@ -333,7 +407,7 @@ object OivInstaller {
             val asm = assemblyEntry
                 ?: throw IllegalArgumentException("assembly.xml tidak ditemukan di dalam paket .OIV.")
             val asmBytes = zip.getInputStream(asm).use { it.readBytes() }
-            val xmlStr = BinaryUtils.textOf(asmBytes).trimStart()
+            val xmlStr = BinaryUtils.textOf(asmBytes).trimStart('\uFEFF', ' ', '\t', '\r', '\n')
             val doc = DocumentBuilderFactory.newInstance().apply {
                 isNamespaceAware = false
             }.newDocumentBuilder().parse(ByteArrayInputStream(xmlStr.toByteArray(StandardCharsets.UTF_8)))
@@ -516,7 +590,12 @@ object OivInstaller {
 
         fun find(src: String?): ZipEntry? {
             if (src.isNullOrBlank()) return null
-            val clean = src.trim().replace('\\', '/').trimStart('/').lowercase()
+            val clean = src.trim()
+                .replace('\\', '/')
+                .replace(Regex("/+"), "/")
+                .removePrefix("./")
+                .trimStart('/')
+                .lowercase()
             val primary = if (clean.startsWith("content/")) clean else "content/$clean"
             byExactLower[primary]?.let { return it }
             byExactLower[clean]?.let { return it }
@@ -536,20 +615,33 @@ object OivInstaller {
         }
     }
 
-    private fun pickEntry(list: List<RpfEntry>, name: String, dirOnly: Boolean): RpfEntry? {
+    private fun pickEntry(
+        list: List<RpfEntry>,
+        name: String,
+        dirOnly: Boolean,
+        preferAndroid: Boolean = false
+    ): RpfEntry? {
         val pool = if (dirOnly) list.filterIsInstance<RpfEntry.Directory>() else list
+        if (preferAndroid && name.equals("x64", ignoreCase = true)) {
+            pool.firstOrNull { it.name.equals("android", ignoreCase = true) }?.let { return it }
+        }
         val lo = name.lowercase()
         pool.firstOrNull { it.name.lowercase() == lo }?.let { return it }
         val aliases = aliasNames(name).drop(1)
         return pool.firstOrNull { cand -> aliases.any { it.equals(cand.name, ignoreCase = true) } }
     }
 
-    private fun ensureDir(root: RpfEntry.Directory, parts: List<String>): RpfEntry.Directory {
+    private fun ensureDir(
+        root: RpfEntry.Directory,
+        parts: List<String>,
+        preferAndroid: Boolean = false
+    ): RpfEntry.Directory {
         var cur = root
         for (p in parts) {
-            var sub = pickEntry(cur.children, p, dirOnly = true) as? RpfEntry.Directory
+            var sub = pickEntry(cur.children, p, dirOnly = true, preferAndroid = preferAndroid) as? RpfEntry.Directory
             if (sub == null) {
-                sub = RpfEntry.Directory(p)
+                val targetName = if (preferAndroid && p.equals("x64", ignoreCase = true)) "android" else p
+                sub = RpfEntry.Directory(targetName)
                 cur.children += sub
             }
             cur = sub
@@ -557,24 +649,50 @@ object OivInstaller {
         return cur
     }
 
-    private fun findAt(root: RpfEntry.Directory, path: String): Pair<RpfEntry.Directory?, RpfEntry?> {
+    private fun findAt(
+        root: RpfEntry.Directory,
+        path: String,
+        preferAndroid: Boolean = false
+    ): Pair<RpfEntry.Directory?, RpfEntry?> {
         val parts = path.replace('\\', '/').split('/').filter { it.isNotEmpty() }
         if (parts.isEmpty()) return null to null
-        var cur: RpfEntry.Directory = root
-        for (i in 0 until parts.size - 1) {
-            cur = pickEntry(cur.children, parts[i], dirOnly = true) as? RpfEntry.Directory ?: return null to null
+
+        fun search(cur: RpfEntry.Directory, idx: Int): Pair<RpfEntry.Directory?, RpfEntry?>? {
+            val part = parts[idx]
+            val isLast = idx == parts.lastIndex
+            val pool = if (isLast) cur.children else cur.children.filterIsInstance<RpfEntry.Directory>()
+            val exactMatches = pool.filter { it.name.equals(part, ignoreCase = true) }
+            val aliasList = aliasNames(part).drop(1)
+            val aliasMatches = pool.filter { cand ->
+                aliasList.any { it.equals(cand.name, ignoreCase = true) }
+            }
+            val ordered = if (preferAndroid && part.equals("x64", ignoreCase = true)) {
+                aliasMatches + exactMatches
+            } else {
+                exactMatches + aliasMatches
+            }
+            for (cand in ordered) {
+                if (isLast) {
+                    return cur to cand
+                } else if (cand is RpfEntry.Directory) {
+                    val found = search(cand, idx + 1)
+                    if (found != null) return found
+                }
+            }
+            return null
         }
-        val target = pickEntry(cur.children, parts.last(), dirOnly = false)
-        return cur to target
+
+        return search(root, 0) ?: (null to null)
     }
 
-    private fun patchXml(xmlString: String, op: Element, log: (String) -> Unit): String {
-        val cleanXml = xmlString.trimStart()
+    private fun patchXmlWithCount(xmlString: String, op: Element, log: (String) -> Unit): Pair<String, Int> {
+        val cleanXml = xmlString.trimStart('\uFEFF', ' ', '\t', '\r', '\n')
         val factory = DocumentBuilderFactory.newInstance()
         val doc = factory.newDocumentBuilder()
             .parse(ByteArrayInputStream(cleanXml.toByteArray(StandardCharsets.UTF_8)))
         val xpath = XPathFactory.newInstance().newXPath()
 
+        var matchedOps = 0
         val children = op.childNodes
         for (i in 0 until children.length) {
             val o = children.item(i) as? Element ?: continue
@@ -586,6 +704,7 @@ object OivInstaller {
                 log("⚠️ XPath tidak ketemu: $xp")
                 continue
             }
+            matchedOps++
             for (nIdx in 0 until nodes.length) {
                 val n = nodes.item(nIdx) ?: continue
                 when (tag) {
@@ -646,7 +765,7 @@ object OivInstaller {
         }
         val sw = StringWriter()
         tf.transform(DOMSource(doc), StreamResult(sw))
-        return sw.toString()
+        return sw.toString() to matchedOps
     }
 
     private fun isAndroidRiskyPath(path: String): Boolean {
@@ -665,6 +784,33 @@ object OivInstaller {
         zipIndex: ZipEntryIndex = ZipEntryIndex(zip),
         skipAndroidRiskyFiles: Boolean = false,
         selectedSubOpIndices: Set<Int>? = null,
+        preferAndroid: Boolean = false,
+        log: (String) -> Unit
+    ) {
+        runOpsInternal(
+            layer = layer,
+            el = el,
+            zip = zip,
+            keyStore = keyStore,
+            zipIndex = zipIndex,
+            skipAndroidRiskyFiles = skipAndroidRiskyFiles,
+            selectedSubOpIndices = selectedSubOpIndices,
+            preferAndroid = preferAndroid,
+            stats = null,
+            log = log
+        )
+    }
+
+    private fun runOpsInternal(
+        layer: RpfLayer,
+        el: Element,
+        zip: ZipFile,
+        keyStore: KeyStoreManager,
+        zipIndex: ZipEntryIndex,
+        skipAndroidRiskyFiles: Boolean,
+        selectedSubOpIndices: Set<Int>?,
+        preferAndroid: Boolean,
+        stats: OpStats?,
         log: (String) -> Unit
     ) {
         var subIdx = 0
@@ -675,6 +821,7 @@ object OivInstaller {
             if (tag !in OP_TAGS) continue
             val currentSubIdx = subIdx++
             if (selectedSubOpIndices != null && currentSubIdx !in selectedSubOpIndices) {
+                stats?.let { it.skipped++ }
                 continue
             }
             when (tag) {
@@ -684,17 +831,19 @@ object OivInstaller {
                     val dst = op.textContent.trim().replace('\\', '/').trimStart('/')
                     if (skipAndroidRiskyFiles && isAndroidRiskyPath(dst)) {
                         log("⏭️ Dilewati (Mode Aman Android): $dst")
+                        stats?.let { it.skipped++ }
                         continue
                     }
                     val ze = zipIndex.find(src)
                     if (ze == null) {
                         log("⚠️ Sumber tidak ada: $src")
+                        stats?.let { it.missing++ }
                         continue
                     }
                     val parts = dst.split('/').filter { it.isNotEmpty() }
                     if (parts.isEmpty()) continue
                     val fn = parts.last()
-                    val dir = ensureDir(layer.archive.root, parts.dropLast(1))
+                    val dir = ensureDir(layer.archive.root, parts.dropLast(1), preferAndroid = preferAndroid)
                     val removed = dir.children.filter { it.name.equals(fn, ignoreCase = true) }
                     if (removed.isNotEmpty()) {
                         dir.children.removeAll(removed)
@@ -737,33 +886,44 @@ object OivInstaller {
                         layer.modified[newEntry] = finalData
                         log("✔ <add> $dst (%,d byte)".format(finalData.size))
                     }
+                    stats?.let { it.applied++ }
                 }
                 "delete" -> {
                     val p = op.textContent.trim()
-                    val (parent, entry) = findAt(layer.archive.root, p)
+                    val (parent, entry) = findAt(layer.archive.root, p, preferAndroid = preferAndroid)
                     if (parent != null && entry != null) {
                         parent.children.remove(entry)
                         layer.modified.remove(entry)
                         layer.modifiedFiles.remove(entry)
                         log("✔ <delete> $p")
+                        stats?.let { it.applied++ }
+                    } else {
+                        stats?.let { it.missing++ }
                     }
                 }
                 "xml" -> {
                     val p = op.getAttribute("path")
-                    val (_, entry) = findAt(layer.archive.root, p)
+                    val (_, entry) = findAt(layer.archive.root, p, preferAndroid = preferAndroid)
                     if (entry == null) {
                         log("⚠️ XML tidak ada: $p")
+                        stats?.let { it.missing++ }
                         continue
                     }
                     val orig = BinaryUtils.textOf(Rpf7Engine.readEntryBytes(layer, entry, keyStore))
-                    val patched = patchXml(orig, op, log)
-                    layer.modified[entry] = patched.toByteArray(StandardCharsets.UTF_8)
+                    val (patched, matchedOps) = patchXmlWithCount(orig, op, log)
+                    if (matchedOps > 0) {
+                        layer.modified[entry] = patched.toByteArray(StandardCharsets.UTF_8)
+                        stats?.let { it.applied++ }
+                    } else {
+                        stats?.let { it.missing++ }
+                    }
                 }
                 "text" -> {
                     val p = op.getAttribute("path")
-                    val (_, entry) = findAt(layer.archive.root, p)
+                    val (_, entry) = findAt(layer.archive.root, p, preferAndroid = preferAndroid)
                     if (entry == null) {
                         log("⚠️ Teks tidak ada: $p")
+                        stats?.let { it.missing++ }
                         continue
                     }
                     var t = BinaryUtils.textOf(Rpf7Engine.readEntryBytes(layer, entry, keyStore))
@@ -783,26 +943,41 @@ object OivInstaller {
                     }
                     layer.modified[entry] = t.toByteArray(StandardCharsets.UTF_8)
                     log("✔ <text> $p")
+                    stats?.let { it.applied++ }
                 }
                 "archive" -> {
                     val p = op.getAttribute("path")
                     if (skipAndroidRiskyFiles && isAndroidRiskyPath(p)) {
                         log("⏭️ Dilewati (Mode Aman Android): $p")
+                        stats?.let { it.skipped++ }
                         continue
                     }
-                    val (_, entry) = findAt(layer.archive.root, p)
+                    val (_, entry) = findAt(layer.archive.root, p, preferAndroid = preferAndroid)
                     val parts = p.replace('\\', '/').split('/').filter { it.isNotEmpty() }
                     val name = parts.lastOrNull() ?: "archive.rpf"
                     if (entry == null) {
-                        if (!createIfNotExist(op)) {
+                        if (createIfNotExist(op) != true) {
                             log("⚠️ RPF bersarang tidak ada: $p")
+                            stats?.let { it.missing++ }
                             continue
                         }
                         log("✨ Membuat RPF baru (createIfNotExist): $p")
                         val nestedOutTmp = File.createTempFile("oiv_nest_new_", ".rpf")
                         val nestedLayer = RpfLayer(Rpf7Engine.createEmpty(name))
+                        val nestedStats = OpStats()
                         try {
-                            runOps(nestedLayer, op, zip, keyStore, zipIndex, skipAndroidRiskyFiles, null, log)
+                            runOpsInternal(
+                                layer = nestedLayer,
+                                el = op,
+                                zip = zip,
+                                keyStore = keyStore,
+                                zipIndex = zipIndex,
+                                skipAndroidRiskyFiles = skipAndroidRiskyFiles,
+                                selectedSubOpIndices = null,
+                                preferAndroid = preferAndroid,
+                                stats = nestedStats,
+                                log = log
+                            )
                             Rpf7Engine.rebuildToFile(nestedLayer, nestedOutTmp, keyStore)
                         } catch (t: Throwable) {
                             nestedOutTmp.delete()
@@ -811,29 +986,52 @@ object OivInstaller {
                             nestedLayer.cleanupTempFiles()
                         }
                         layer.tempFiles += nestedOutTmp
-                        val dir = ensureDir(layer.archive.root, parts.dropLast(1))
+                        val dir = ensureDir(layer.archive.root, parts.dropLast(1), preferAndroid = preferAndroid)
                         dir.children.removeAll { it.name.equals(name, ignoreCase = true) }
                         val newEntry = Rpf7Engine.entryFromFile(name, nestedOutTmp)
                         dir.children += newEntry
                         layer.modifiedFiles[newEntry] = nestedOutTmp
                         log("✔ Dibuat: $p")
+                        stats?.let { it.applied++ }
                     } else {
                         log("📦 Membuka RPF bersarang: $p")
                         val nestedInTmp = File.createTempFile("oiv_nest_in_", ".rpf")
                         val nestedOutTmp = File.createTempFile("oiv_nest_out_", ".rpf")
+                        val nestedStats = OpStats()
                         try {
                             Rpf7Engine.extractEntryToFile(layer, entry, nestedInTmp, keyStore)
                             val nestedArch = Rpf7Engine.parseRpf(FileByteSource(nestedInTmp), name, keyStore)
                             val nestedLayer = RpfLayer(nestedArch, fileHandle = nestedInTmp)
                             try {
-                                runOps(nestedLayer, op, zip, keyStore, zipIndex, skipAndroidRiskyFiles, null, log)
-                                Rpf7Engine.rebuildToFile(nestedLayer, nestedOutTmp, keyStore)
+                                runOpsInternal(
+                                    layer = nestedLayer,
+                                    el = op,
+                                    zip = zip,
+                                    keyStore = keyStore,
+                                    zipIndex = zipIndex,
+                                    skipAndroidRiskyFiles = skipAndroidRiskyFiles,
+                                    selectedSubOpIndices = null,
+                                    preferAndroid = preferAndroid,
+                                    stats = nestedStats,
+                                    log = log
+                                )
+                                if (nestedLayer.modified.isNotEmpty() || nestedLayer.modifiedFiles.isNotEmpty()) {
+                                    Rpf7Engine.rebuildToFile(nestedLayer, nestedOutTmp, keyStore)
+                                    layer.tempFiles += nestedOutTmp
+                                    layer.modifiedFiles[entry] = nestedOutTmp
+                                    log("✔ Dikemas: $p")
+                                    stats?.let { it.applied++ }
+                                } else {
+                                    nestedOutTmp.delete()
+                                    if (nestedStats.missing > 0 && nestedStats.applied == 0) {
+                                        stats?.let { it.missing++ }
+                                    } else {
+                                        stats?.let { it.skipped++ }
+                                    }
+                                }
                             } finally {
                                 nestedLayer.cleanupTempFiles()
                             }
-                            layer.tempFiles += nestedOutTmp
-                            layer.modifiedFiles[entry] = nestedOutTmp
-                            log("✔ Dikemas: $p")
                         } catch (t: Throwable) {
                             nestedOutTmp.delete()
                             throw t
@@ -921,33 +1119,86 @@ object OivInstaller {
     }
 
     private fun prefersAndroidAlias(gameRoot: File): Boolean {
-        if (File(gameRoot, "android").isDirectory) return true
-        val upd = File(gameRoot, "update")
-        if (upd.isDirectory && File(upd, "android").isDirectory && !File(upd, "x64").isDirectory) return true
-        return false
+        if (hasChildDirIgnoreCase(gameRoot, "android")) return true
+        val upd = gameRoot.listFiles()?.firstOrNull { it.isDirectory && it.name.equals("update", ignoreCase = true) }
+        if (upd != null && hasChildDirIgnoreCase(upd, "android")) return true
+        val pathLo = gameRoot.absolutePath.lowercase()
+        return pathLo.contains("com.thegwchr.fuzzy") || pathLo.contains("com.stefant.sttv")
     }
 
-    private fun resolveDevicePath(root: File, rel: String, mustExist: Boolean, aliasNew: Boolean): File? {
-        var cur = root
+    private fun resolveDevicePath(
+        root: File,
+        rel: String,
+        mustExist: Boolean,
+        preferAndroid: Boolean
+    ): File? {
         val parts = rel.replace('\\', '/').split('/').filter { it.isNotEmpty() }
+        if (parts.isEmpty()) return null
+
+        if (mustExist) {
+            fun findExisting(cur: File, idx: Int): File? {
+                if (idx == parts.size) return if (cur.exists()) cur else null
+                val part = parts[idx]
+                val children = cur.listFiles() ?: return null
+                val isLast = idx == parts.lastIndex
+
+                val exactMatches = children.filter {
+                    it.name.equals(part, ignoreCase = true) && (isLast || it.isDirectory)
+                }
+                val aliasList = aliasNames(part).drop(1)
+                val aliasMatches = children.filter { f ->
+                    (isLast || f.isDirectory) && aliasList.any { it.equals(f.name, ignoreCase = true) }
+                }
+                val ordered = if (preferAndroid && part.equals("x64", ignoreCase = true)) {
+                    aliasMatches + exactMatches
+                } else {
+                    exactMatches + aliasMatches
+                }
+                for (cand in ordered) {
+                    val found = findExisting(cand, idx + 1)
+                    if (found != null) return found
+                }
+                return null
+            }
+
+            findExisting(root, 0)?.let { return it }
+            if (preferAndroid) {
+                val androidDir = root.listFiles()?.firstOrNull {
+                    it.isDirectory && it.name.equals("android", ignoreCase = true)
+                }
+                if (androidDir != null) {
+                    findExisting(androidDir, 0)?.let { return it }
+                }
+            }
+            return null
+        }
+
+        var cur = root
         for (i in parts.indices) {
             val part = parts[i]
+            val isLast = i == parts.lastIndex
             val children = cur.listFiles()
             if (children == null) {
-                return if (mustExist) null else {
-                    val tail = parts.drop(i).joinToString("/") { if (aliasNew) aliasNames(it).last() else it }
-                    File(cur, tail)
+                val tail = parts.drop(i).joinToString("/") { seg ->
+                    if (preferAndroid) aliasNames(seg, exactSegmentOnly = true).last() else seg
                 }
+                return File(cur, tail)
             }
-            val exact = children.firstOrNull { it.name.equals(part, ignoreCase = true) }
-            val match = exact ?: children.firstOrNull { f ->
-                aliasNames(part).drop(1).any { it.equals(f.name, ignoreCase = true) }
+            val match = if (preferAndroid && part.equals("x64", ignoreCase = true)) {
+                children.firstOrNull { (isLast || it.isDirectory) && it.name.equals("android", ignoreCase = true) }
+                    ?: children.firstOrNull { (isLast || it.isDirectory) && it.name.equals("x64", ignoreCase = true) }
+            } else {
+                children.firstOrNull { (isLast || it.isDirectory) && it.name.equals(part, ignoreCase = true) }
+                    ?: children.firstOrNull { f ->
+                        (isLast || f.isDirectory) &&
+                            aliasNames(part, exactSegmentOnly = true).drop(1).any { it.equals(f.name, ignoreCase = true) }
+                    }
             }
             if (match == null) {
-                return if (mustExist) null else {
-                    val tail = parts.drop(i).joinToString("/") { if (aliasNew) aliasNames(it).last() else it }
-                    File(cur, tail)
+                val tail = parts.drop(i).joinToString("/") { seg ->
+                    if (preferAndroid) aliasNames(seg, exactSegmentOnly = true).last() else seg
                 }
+                return File(cur, tail)
             }
             cur = match
         }
@@ -958,27 +1209,37 @@ object OivInstaller {
         gameRoot: File,
         rawRel: String,
         mustExist: Boolean,
-        aliasNew: Boolean
+        preferAndroid: Boolean,
+        onModsBypassed: (() -> Unit)? = null
     ): File? {
         val clean = rawRel.replace('\\', '/').trimStart('/')
-        val hasModsDir = File(gameRoot, "mods").isDirectory
         val strippedMods = clean.replace(Regex("^mods/", RegexOption.IGNORE_CASE), "")
+        val hasModsPrefix = clean.startsWith("mods/", ignoreCase = true)
 
-        if (clean.startsWith("mods/", ignoreCase = true)) {
+        if (preferAndroid) {
+            // GTA V Android (GTA5Fuel / com.thegwchr.fuzzy) membaca file game langsung, bukan folder mods/.
+            if (hasModsPrefix) {
+                onModsBypassed?.invoke()
+            }
+            return resolveDevicePath(gameRoot, strippedMods, mustExist = mustExist, preferAndroid = true)
+        }
+
+        val hasModsDir = hasChildDirIgnoreCase(gameRoot, "mods")
+        if (hasModsPrefix) {
             if (hasModsDir) {
-                val inMods = resolveDevicePath(gameRoot, clean, mustExist = true, aliasNew = aliasNew)
+                val inMods = resolveDevicePath(gameRoot, clean, mustExist = true, preferAndroid = false)
                 if (inMods != null) return inMods
             }
-            val directExisting = resolveDevicePath(gameRoot, strippedMods, mustExist = true, aliasNew = aliasNew)
+            val directExisting = resolveDevicePath(gameRoot, strippedMods, mustExist = true, preferAndroid = false)
             if (directExisting != null) return directExisting
             return if (mustExist) {
                 null
             } else {
                 val useRel = if (hasModsDir) clean else strippedMods
-                resolveDevicePath(gameRoot, useRel, mustExist = false, aliasNew = aliasNew)
+                resolveDevicePath(gameRoot, useRel, mustExist = false, preferAndroid = false)
             }
         }
-        return resolveDevicePath(gameRoot, clean, mustExist = mustExist, aliasNew = aliasNew)
+        return resolveDevicePath(gameRoot, clean, mustExist = mustExist, preferAndroid = false)
     }
 
     fun installToGameFolder(
@@ -990,12 +1251,29 @@ object OivInstaller {
         selectedSubOpsByTask: Map<Int, Set<Int>>? = null,
         skipAndroidRiskyFiles: Boolean = false,
         log: (String) -> Unit
-    ): Int {
+    ): OivInstallResult {
+        val effectiveRoot = validateAndNormalizeGameRoot(gameRoot, log)
         var ok = 0
-        val useAndroidAlias = prefersAndroidAlias(gameRoot)
-        log("▶ Folder game: ${gameRoot.absolutePath}")
+        var failed = 0
+        var notFound = 0
+        var skipped = 0
+        val errors = mutableListOf<String>()
+        var loggedModsBypass = false
+
+        val useAndroidAlias = prefersAndroidAlias(effectiveRoot)
+        log("▶ Folder game: ${effectiveRoot.absolutePath}")
+        if (useAndroidAlias) {
+            log("📱 Mode GTA V Android aktif: memetakan x64 → android & melewati folder mods/.")
+        }
         if (skipAndroidRiskyFiles) {
             log("🛡️ Mode Aman Android aktif: melewati .ymt, .bik, .rel, & scaleform_platform_pc.rpf")
+        }
+
+        val warnModsBypass: () -> Unit = {
+            if (!loggedModsBypass) {
+                loggedModsBypass = true
+                log("ℹ️ Folder mods/ tidak dipakai di GTA V Android; memasang langsung ke file game (backup .bak tetap dibuat).")
+            }
         }
 
         ZipFile(pkg.oivFile).use { zip ->
@@ -1003,11 +1281,13 @@ object OivInstaller {
             for ((taskIdx, task) in pkg.archiveTasks.withIndex()) {
                 if (selectedTaskIndices != null && taskIdx !in selectedTaskIndices) {
                     log("⏭️ Dilewati (tidak dicentang): ${task.path}")
+                    skipped++
                     continue
                 }
                 val taskSubOps = selectedSubOpsByTask?.get(taskIdx)
                 if (taskSubOps != null && taskSubOps.isEmpty()) {
                     log("⏭️ Dilewati (semua isi tidak dicentang): ${task.path}")
+                    skipped++
                     continue
                 }
                 if (skipAndroidRiskyFiles && task.subOps.isNotEmpty()) {
@@ -1016,29 +1296,45 @@ object OivInstaller {
                     }
                     if (activeOps.isEmpty()) {
                         log("⏭️ Dilewati (semua isi terkena Mode Aman Android): ${task.path}")
+                        skipped++
                         continue
                     }
                 }
                 val rel = task.path.replace('\\', '/').trimStart('/')
-                var target = resolveGameRelative(gameRoot, rel, mustExist = true, aliasNew = false)
+                var target = resolveGameRelative(
+                    effectiveRoot,
+                    rel,
+                    mustExist = true,
+                    preferAndroid = useAndroidAlias,
+                    onModsBypassed = warnModsBypass
+                )
                 var made = false
                 if (target == null) {
                     if (skipAndroidRiskyFiles && task.isUnusedPcArchive) {
                         log("⏭️ Dilewati (arsip PC tidak dipakai di Android): ${task.path}")
+                        skipped++
                         continue
                     }
                     if (!isDlcCreationTask(rel, task.element)) {
                         log("⚠️ Tidak ditemukan di folder game: $rel")
+                        notFound++
                         continue
                     }
-                    target = resolveGameRelative(gameRoot, rel, mustExist = false, aliasNew = useAndroidAlias)
+                    target = resolveGameRelative(
+                        effectiveRoot,
+                        rel,
+                        mustExist = false,
+                        preferAndroid = useAndroidAlias,
+                        onModsBypassed = warnModsBypass
+                    )
                     if (target == null) {
                         log("⚠️ Path target tidak valid: $rel")
+                        notFound++
                         continue
                     }
                     made = true
                 }
-                val tail = target.absolutePath.removePrefix(gameRoot.absolutePath.trimEnd('/') + "/")
+                val tail = target.absolutePath.removePrefix(effectiveRoot.absolutePath.trimEnd('/') + "/")
                 if (!tail.equals(rel, ignoreCase = true)) {
                     log("🔁 Path disesuaikan: $rel → $tail")
                 }
@@ -1046,8 +1342,20 @@ object OivInstaller {
                     if (made) {
                         log("✨ Membuat RPF baru: $tail")
                         val layer = RpfLayer(Rpf7Engine.createEmpty(target.name))
+                        val opStats = OpStats()
                         try {
-                            runOps(layer, task.element, zip, keyStore, zipIndex, skipAndroidRiskyFiles, taskSubOps, log)
+                            runOpsInternal(
+                                layer = layer,
+                                el = task.element,
+                                zip = zip,
+                                keyStore = keyStore,
+                                zipIndex = zipIndex,
+                                skipAndroidRiskyFiles = skipAndroidRiskyFiles,
+                                selectedSubOpIndices = taskSubOps,
+                                preferAndroid = useAndroidAlias,
+                                stats = opStats,
+                                log = log
+                            )
                             log("⏳ Membangun RPF...")
                             DeviceStorage.atomicWriteFile(target) { tmp ->
                                 Rpf7Engine.rebuildToFile(layer, tmp, keyStore)
@@ -1064,46 +1372,87 @@ object OivInstaller {
                             log("🔓 Mendekripsi arsip (${arch.encryption.label})...")
                         }
                         val layer = RpfLayer(arch, fileHandle = target)
+                        val opStats = OpStats()
+                        var changed = false
                         try {
-                            runOps(layer, task.element, zip, keyStore, zipIndex, skipAndroidRiskyFiles, taskSubOps, log)
-                            log("⏳ Membangun ulang RPF...")
-                            val bak = File(target.parentFile, "${target.name}.bak")
-                            if (DeviceStorage.copyBackupOnce(target, bak)) {
-                                log("💾 Backup: ${bak.name}")
-                            } else {
-                                log("💾 Backup sudah ada, dipertahankan: ${bak.name}")
-                            }
-                            DeviceStorage.atomicWriteFile(target) { tmp ->
-                                Rpf7Engine.rebuildToFile(layer, tmp, keyStore)
+                            runOpsInternal(
+                                layer = layer,
+                                el = task.element,
+                                zip = zip,
+                                keyStore = keyStore,
+                                zipIndex = zipIndex,
+                                skipAndroidRiskyFiles = skipAndroidRiskyFiles,
+                                selectedSubOpIndices = taskSubOps,
+                                preferAndroid = useAndroidAlias,
+                                stats = opStats,
+                                log = log
+                            )
+                            if (layer.modified.isNotEmpty() || layer.modifiedFiles.isNotEmpty()) {
+                                log("⏳ Membangun ulang RPF...")
+                                val bak = File(target.parentFile, "${target.name}.bak")
+                                if (DeviceStorage.copyBackupOnce(target, bak)) {
+                                    log("💾 Backup: ${bak.name}")
+                                } else {
+                                    log("💾 Backup sudah ada, dipertahankan: ${bak.name}")
+                                }
+                                DeviceStorage.atomicWriteFile(target) { tmp ->
+                                    Rpf7Engine.rebuildToFile(layer, tmp, keyStore)
+                                }
+                                changed = true
                             }
                         } finally {
                             layer.cleanupTempFiles()
                         }
-                        log("✅ Terinstal: $tail")
-                        ok++
+                        if (changed) {
+                            log("✅ Terinstal: $tail")
+                            ok++
+                        } else if (opStats.missing > 0 && opStats.applied == 0) {
+                            log("⚠️ $tail: tidak ada sub-operasi yang berhasil diterapkan (${opStats.missing} target/sumber tidak ada)")
+                            notFound++
+                        } else {
+                            log("⏭️ $tail: dilewati (tidak ada perubahan untuk diterapkan)")
+                            skipped++
+                        }
                     }
                 } catch (t: Throwable) {
-                    log("❌ $rel: ${t.message ?: t.javaClass.simpleName}")
+                    val msg = "$rel: ${t.message ?: t.javaClass.simpleName}"
+                    log("❌ $msg")
+                    errors += msg
+                    failed++
                 }
             }
 
             for ((addIdx, a) in pkg.modsAdds.withIndex()) {
                 if (selectedAddIndices != null && addIdx !in selectedAddIndices) {
                     log("⏭️ Dilewati (tidak dicentang): ${a.destination}")
+                    skipped++
                     continue
                 }
                 val ze = zipIndex.find(a.source)
                 if (ze == null) {
                     log("⚠️ Sumber tidak ada: ${a.source}")
+                    notFound++
                     continue
                 }
                 val dstClean = a.destination.replace('\\', '/').trimStart('/')
                 if (skipAndroidRiskyFiles && isAndroidRiskyPath(dstClean)) {
                     log("⏭️ Dilewati (Mode Aman Android): $dstClean")
+                    skipped++
                     continue
                 }
-                val target = resolveGameRelative(gameRoot, dstClean, mustExist = false, aliasNew = useAndroidAlias) ?: continue
-                val tail = target.absolutePath.removePrefix(gameRoot.absolutePath.trimEnd('/') + "/")
+                val target = resolveGameRelative(
+                    effectiveRoot,
+                    dstClean,
+                    mustExist = false,
+                    preferAndroid = useAndroidAlias,
+                    onModsBypassed = warnModsBypass
+                )
+                if (target == null) {
+                    log("⚠️ Path tujuan tidak valid: $dstClean")
+                    notFound++
+                    continue
+                }
+                val tail = target.absolutePath.removePrefix(effectiveRoot.absolutePath.trimEnd('/') + "/")
                 if (!tail.equals(dstClean, ignoreCase = true)) {
                     log("🔁 Path disesuaikan: $dstClean → $tail")
                 }
@@ -1124,7 +1473,10 @@ object OivInstaller {
                     log("✅ Ditulis: $tail (%.1f MB)".format(outFile.length() / 1048576.0))
                     ok++
                 } catch (t: Throwable) {
-                    log("❌ $dstClean: ${t.message ?: t.javaClass.simpleName}")
+                    val msg = "$dstClean: ${t.message ?: t.javaClass.simpleName}"
+                    log("❌ $msg")
+                    errors += msg
+                    failed++
                 } finally {
                     if (decResult != null && decResult.second) decResult.first.delete()
                     stageTmp.delete()
@@ -1132,10 +1484,25 @@ object OivInstaller {
             }
         }
 
-        log(
-            if (ok > 0) "🎉 Selesai: $ok item terinstal. Backup asli: file .bak di samping tiap file."
-            else "Tidak ada yang terinstal."
+        val summaryLine = when {
+            ok > 0 && failed == 0 && notFound == 0 ->
+                "🎉 Selesai: $ok item terinstal. Backup asli: file .bak di samping tiap file."
+            ok > 0 ->
+                "⚠️ Selesai sebagian: $ok terinstal, $failed gagal, $notFound tidak ditemukan."
+            failed > 0 ->
+                "❌ Gagal: $failed error, 0 item terinstal. Cek log di atas."
+            notFound > 0 ->
+                "⚠️ Tidak ada yang terinstal ($notFound target/arsip tidak ditemukan di folder game)."
+            else ->
+                "ℹ️ Tidak ada item yang terinstal ($skipped dilewati)."
+        }
+        log(summaryLine)
+        return OivInstallResult(
+            installedCount = ok,
+            failedCount = failed,
+            notFoundCount = notFound,
+            skippedCount = skipped,
+            errors = errors
         )
-        return ok
     }
 }

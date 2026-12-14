@@ -41,6 +41,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -49,6 +50,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.openiv.lite.core.OivInstaller
 import com.openiv.lite.core.RpfEncryption
 import com.openiv.lite.ui.FileBrowserMode
 import com.openiv.lite.ui.theme.JetBrainsMonoFontFamily
@@ -228,7 +230,10 @@ fun FileBrowserDialog(
                             .padding(horizontal = 8.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        IconButton(onClick = onNavigateUp) {
+                        IconButton(
+                            onClick = onNavigateUp,
+                            modifier = Modifier.testTag("file_browser_up_button")
+                        ) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Naik folder")
                         }
                         Column(modifier = Modifier.weight(1f)) {
@@ -255,22 +260,65 @@ fun FileBrowserDialog(
                             mode == FileBrowserMode.BATCH_GAME_DIR ||
                             mode == FileBrowserMode.OIV_BATCH_DIR
                         ) {
-                            FilledTonalButton(onClick = onConfirmFolder) {
+                            FilledTonalButton(
+                                onClick = onConfirmFolder,
+                                modifier = Modifier.testTag("file_browser_confirm_button")
+                            ) {
                                 Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
                                 Text(if (mode == FileBrowserMode.OIV_BATCH_DIR) "Muat Folder" else "Pilih")
                             }
                         } else {
-                            TextButton(onClick = onPickSystemSaf) {
+                            TextButton(
+                                onClick = onPickSystemSaf,
+                                modifier = Modifier.testTag("file_browser_saf_button")
+                            ) {
                                 Text("SAF")
                             }
                         }
-                        IconButton(onClick = onClose) {
+                        IconButton(
+                            onClick = onClose,
+                            modifier = Modifier.testTag("file_browser_close_button")
+                        ) {
                             Icon(Icons.Filled.Close, contentDescription = "Tutup")
                         }
                     }
                 }
                 HorizontalDivider()
+                if (mode == FileBrowserMode.GAME_DIR ||
+                    mode == FileBrowserMode.MANAGER_GAME_DIR ||
+                    mode == FileBrowserMode.BATCH_GAME_DIR
+                ) {
+                    val detectedRoot = remember(currentPath.absolutePath) {
+                        OivInstaller.normalizeGameRootOrNull(currentPath)
+                    }
+                    val (bannerBg, bannerFg, bannerText) = when {
+                        detectedRoot == null -> Triple(
+                            MaterialTheme.colorScheme.tertiaryContainer,
+                            MaterialTheme.colorScheme.onTertiaryContainer,
+                            "Masuk ke folder .../files/game (yang berisi folder update/ atau common.rpf)"
+                        )
+                        detectedRoot.absolutePath == currentPath.absolutePath -> Triple(
+                            MaterialTheme.colorScheme.secondaryContainer,
+                            MaterialTheme.colorScheme.onSecondaryContainer,
+                            "✓ Folder game GTA V terdeteksi — siap tekan Pilih"
+                        )
+                        else -> Triple(
+                            MaterialTheme.colorScheme.secondaryContainer,
+                            MaterialTheme.colorScheme.onSecondaryContainer,
+                            "✓ Subfolder ${detectedRoot.name}/ terdeteksi — otomatis diarahkan ke ${detectedRoot.name}/"
+                        )
+                    }
+                    Surface(color = bannerBg, modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = bannerText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = bannerFg,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
+                    HorizontalDivider()
+                }
                 if (filtered.isEmpty()) {
                     Column(
                         modifier = Modifier

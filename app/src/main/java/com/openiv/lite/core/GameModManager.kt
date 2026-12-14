@@ -99,47 +99,82 @@ object GameModManager {
         return clean.substringAfterLast('/').ifEmpty { clean }
     }
 
+    private fun isAndroidLayout(gameRoot: File): Boolean {
+        if (File(gameRoot, "update/android").isDirectory || File(gameRoot, "android").isDirectory) return true
+        val lo = gameRoot.absolutePath.lowercase()
+        return lo.contains("com.thegwchr.fuzzy") || lo.contains("com.stefant.sttv")
+    }
+
     fun detectCandidateGameFolders(): List<File> {
         val root = DeviceStorage.defaultRootDir()
-        val candidates = listOf(
+        val rawCandidates = listOf(
             File(root, "com.thegwchr.fuzzy/files/game"),
-            File(root, "com.thegwchr.fuzzy/files"),
+            File(root, "com.stefant.sttv/files/game"),
             File(root, "Android/data/com.thegwchr.fuzzy/files/game"),
+            File(root, "Android/data/com.stefant.sttv/files/game"),
+            File(root, "com.thegwchr.fuzzy/files"),
+            File(root, "com.stefant.sttv/files"),
             File(root, "GTA5")
         )
-        return candidates.filter { it.isDirectory && (File(it, "update").isDirectory || File(it, "mods").isDirectory) }
+        val dedup = LinkedHashMap<String, File>()
+        for (cand in rawCandidates) {
+            val resolved = OivInstaller.normalizeGameRootOrNull(cand) ?: continue
+            dedup.putIfAbsent(resolved.absolutePath, resolved)
+        }
+        return dedup.values.toList()
     }
 
     fun resolveUpdateRpf(gameRoot: File): File? {
-        val directCandidates = listOf(
-            File(gameRoot, "mods/update/update.rpf"),
-            File(gameRoot, "update/update.rpf")
-        )
+        val effectiveRoot = OivInstaller.normalizeGameRootOrNull(gameRoot) ?: gameRoot
+        val androidLayout = isAndroidLayout(effectiveRoot)
+        val directCandidates = if (androidLayout) {
+            listOf(
+                File(effectiveRoot, "update/update.rpf"),
+                File(effectiveRoot, "mods/update/update.rpf")
+            )
+        } else {
+            listOf(
+                File(effectiveRoot, "mods/update/update.rpf"),
+                File(effectiveRoot, "update/update.rpf")
+            )
+        }
         directCandidates.firstOrNull { it.isFile }?.let { return it }
 
         // Cek apabila user memilih folder induk .../files (satu tingkat di atas game/)
         val subGameCandidates = listOf(
-            File(gameRoot, "game/mods/update/update.rpf"),
-            File(gameRoot, "game/update/update.rpf")
+            File(effectiveRoot, "game/update/update.rpf"),
+            File(effectiveRoot, "game/mods/update/update.rpf")
         )
         subGameCandidates.firstOrNull { it.isFile }?.let { return it }
 
-        val updateDir = gameRoot.listFiles()?.firstOrNull { it.isDirectory && it.name.equals("update", ignoreCase = true) }
+        val updateDir = effectiveRoot.listFiles()?.firstOrNull { it.isDirectory && it.name.equals("update", ignoreCase = true) }
         return updateDir?.listFiles()?.firstOrNull { it.isFile && it.name.equals("update.rpf", ignoreCase = true) }
     }
 
     private fun findDlcRpfOnDisk(gameRoot: File, folderName: String): Pair<Boolean, Long> {
         if (folderName.isBlank()) return false to 0L
-        val dirsToCheck = listOf(
-            "mods/update/android/dlcpacks",
-            "mods/update/x64/dlcpacks",
-            "update/android/dlcpacks",
-            "update/x64/dlcpacks",
-            "game/update/android/dlcpacks",
-            "game/update/x64/dlcpacks"
-        )
+        val effectiveRoot = OivInstaller.normalizeGameRootOrNull(gameRoot) ?: gameRoot
+        val dirsToCheck = if (isAndroidLayout(effectiveRoot)) {
+            listOf(
+                "update/android/dlcpacks",
+                "update/x64/dlcpacks",
+                "game/update/android/dlcpacks",
+                "game/update/x64/dlcpacks",
+                "mods/update/android/dlcpacks",
+                "mods/update/x64/dlcpacks"
+            )
+        } else {
+            listOf(
+                "mods/update/android/dlcpacks",
+                "mods/update/x64/dlcpacks",
+                "update/android/dlcpacks",
+                "update/x64/dlcpacks",
+                "game/update/android/dlcpacks",
+                "game/update/x64/dlcpacks"
+            )
+        }
         for (rel in dirsToCheck) {
-            val base = File(gameRoot, rel)
+            val base = File(effectiveRoot, rel)
             if (!base.isDirectory) continue
             val direct = File(base, "$folderName/dlc.rpf")
             if (direct.isFile) return true to direct.length()
@@ -325,11 +360,12 @@ object GameModManager {
     }
 
     fun scanWorkspace(gameRoot: File, keyStore: KeyStoreManager): GameWorkspaceScan {
-        val updateRpf = resolveUpdateRpf(gameRoot)
-        val baks = scanBakFiles(gameRoot)
+        val effectiveRoot = OivInstaller.normalizeGameRootOrNull(gameRoot) ?: gameRoot
+        val updateRpf = resolveUpdateRpf(effectiveRoot)
+        val baks = scanBakFiles(effectiveRoot)
         if (updateRpf == null) {
             return GameWorkspaceScan(
-                gameRoot = gameRoot,
+                gameRoot = effectiveRoot,
                 updateRpfFile = null,
                 dlclistItems = emptyList(),
                 hasGameConfig = false,
@@ -354,9 +390,9 @@ object GameModManager {
             } else {
                 val xmlBytes = Rpf7Engine.readEntryBytes(layer, dlcEntry, keyStore)
                 val xmlText = BinaryUtils.textOf(xmlBytes)
-                val items = parseDlcListXml(xmlText, gameRoot)
+                val items = parseDlcListXml(xmlText, effectiveRoot)
                 GameWorkspaceScan(
-                    gameRoot = gameRoot,
+                    gameRoot = effectiveRoot,
                     updateRpfFile = updateRpf,
                     dlclistItems = items,
                     hasGameConfig = hasGameConfig,
@@ -366,7 +402,7 @@ object GameModManager {
             }
         } catch (t: Throwable) {
             GameWorkspaceScan(
-                gameRoot = gameRoot,
+                gameRoot = effectiveRoot,
                 updateRpfFile = updateRpf,
                 dlclistItems = emptyList(),
                 hasGameConfig = false,

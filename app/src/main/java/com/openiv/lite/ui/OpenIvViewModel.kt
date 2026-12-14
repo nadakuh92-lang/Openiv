@@ -283,19 +283,10 @@ class OpenIvViewModel(application: Application) : AndroidViewModel(application) 
         val dir = _uiState.value.fileBrowserPath
         closeFileBrowser()
         when (mode) {
-            FileBrowserMode.MANAGER_GAME_DIR -> {
-                saveLastGameDir(dir)
-                loadGameWorkspace(dir)
-            }
+            FileBrowserMode.MANAGER_GAME_DIR -> loadGameWorkspace(dir)
             FileBrowserMode.OIV_BATCH_DIR -> loadOivFolderIntoBatch(dir)
-            FileBrowserMode.BATCH_GAME_DIR -> {
-                saveLastGameDir(dir)
-                installOivBatchToFolder(dir)
-            }
-            else -> {
-                saveLastGameDir(dir)
-                installOivToFolder(dir)
-            }
+            FileBrowserMode.BATCH_GAME_DIR -> installOivBatchToFolder(dir)
+            else -> installOivToFolder(dir)
         }
     }
 
@@ -1906,7 +1897,6 @@ class OpenIvViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun installOivToFolder(gameRoot: File) {
-        saveLastGameDir(gameRoot)
         val st = _uiState.value
         val pkg = st.oivPackage ?: return
         val selTasks = st.oivSelectedTasks
@@ -1917,9 +1907,13 @@ class OpenIvViewModel(application: Application) : AndroidViewModel(application) 
             _uiState.update { it.copy(isBusy = true, oivLog = "▶ Memulai instalasi ke ${gameRoot.absolutePath}...") }
             val res = withContext(Dispatchers.IO) {
                 runCatching {
+                    val effectiveRoot = OivInstaller.normalizeGameRootOrNull(gameRoot)
+                        ?: throw IllegalStateException(
+                            "Folder '${gameRoot.name}' bukan folder game GTA V (tidak ditemukan folder 'update/' atau file game). Silakan pilih folder .../files/game."
+                        )
                     OivInstaller.installToGameFolder(
                         pkg = pkg,
-                        gameRoot = gameRoot,
+                        gameRoot = effectiveRoot,
                         keyStore = keyStore,
                         selectedTaskIndices = selTasks,
                         selectedAddIndices = selAdds,
@@ -1927,16 +1921,36 @@ class OpenIvViewModel(application: Application) : AndroidViewModel(application) 
                         skipAndroidRiskyFiles = skipRisky
                     ) { line ->
                         _uiState.update { cur -> cur.copy(oivLog = appendOivLog(cur.oivLog, line)) }
+                    }.also { installRes ->
+                        if (installRes.installedCount > 0 || installRes.failedCount == 0) {
+                            withContext(Dispatchers.Main) { saveLastGameDir(effectiveRoot) }
+                        }
                     }
                 }
             }
             _uiState.update { cur ->
+                val statusMsg = res.fold(
+                    onSuccess = { r ->
+                        when {
+                            r.installedCount > 0 && r.failedCount == 0 && r.notFoundCount == 0 ->
+                                "✅ Instalasi selesai: ${r.installedCount} item terinstal ke folder game."
+                            r.installedCount > 0 && r.failedCount == 0 ->
+                                "⚠️ Selesai sebagian: ${r.installedCount} terinstal, ${r.notFoundCount} target tidak ditemukan di folder game (cek log)."
+                            r.installedCount > 0 ->
+                                "⚠️ Selesai sebagian: ${r.installedCount} terinstal, ${r.failedCount} gagal (cek log)."
+                            r.failedCount > 0 ->
+                                "❌ Instalasi gagal (${r.failedCount} error, 0 terinstal). Cek log instalasi."
+                            r.notFoundCount > 0 ->
+                                "⚠️ Tidak ada yang terinstal (${r.notFoundCount} arsip/target tidak ditemukan di folder game)."
+                            else ->
+                                "ℹ️ Tidak ada perubahan yang diterapkan (${r.skippedCount} item dilewati)."
+                        }
+                    },
+                    onFailure = { e -> "❌ Instalasi gagal: ${e.message ?: e.javaClass.simpleName}" }
+                )
                 cur.copy(
                     isBusy = false,
-                    statusMessage = res.fold(
-                        onSuccess = { "Instalasi ke folder game selesai." },
-                        onFailure = { e -> "❌ Instalasi gagal: ${e.message ?: e.javaClass.simpleName}" }
-                    ),
+                    statusMessage = statusMsg,
                     oivLog = res.fold(
                         onSuccess = { cur.oivLog },
                         onFailure = { e -> appendOivLog(cur.oivLog, "❌ Gagal: ${e.message ?: e.javaClass.simpleName}") }
@@ -2255,7 +2269,6 @@ class OpenIvViewModel(application: Application) : AndroidViewModel(application) 
 
     fun installOivBatchToFolder(gameRoot: File) {
         saveCurrentInspectingBatchSelection()
-        saveLastGameDir(gameRoot)
         val st = _uiState.value
         val queueSnapshot = st.oivBatchQueue
         val checkedItems = queueSnapshot.filter { it.checked }
@@ -2263,6 +2276,23 @@ class OpenIvViewModel(application: Application) : AndroidViewModel(application) 
         val skipRisky = st.oivSkipAndroidRisky
 
         viewModelScope.launch {
+            val effectiveRoot = withContext(Dispatchers.IO) {
+                OivInstaller.normalizeGameRootOrNull(gameRoot)
+            }
+            if (effectiveRoot == null) {
+                val errMsg = "❌ Folder '${gameRoot.name}' bukan folder game GTA V (tidak ditemukan folder 'update/' atau file game). Silakan pilih folder .../files/game."
+                _uiState.update { cur ->
+                    cur.copy(
+                        isBusy = false,
+                        oivBatchProgress = null,
+                        statusMessage = errMsg,
+                        oivLog = appendOivLog(cur.oivLog, errMsg)
+                    )
+                }
+                return@launch
+            }
+            saveLastGameDir(effectiveRoot)
+
             _uiState.update { cur ->
                 cur.copy(
                     isBusy = true,
@@ -2270,13 +2300,14 @@ class OpenIvViewModel(application: Application) : AndroidViewModel(application) 
                         if (item.checked) item.copy(status = OivBatchStatus.PENDING, resultMessage = "")
                         else item.copy(status = OivBatchStatus.SKIPPED, resultMessage = "Tidak dicentang")
                     },
-                    oivLog = "▶ Memulai instalasi batch ${checkedItems.size} file .OIV ke ${gameRoot.absolutePath}..."
+                    oivLog = "▶ Memulai instalasi batch ${checkedItems.size} file .OIV ke ${effectiveRoot.absolutePath}..."
                 )
             }
 
             val summary = withContext(Dispatchers.IO) {
                 var okPackages = 0
                 var failPackages = 0
+                var skippedPackages = 0
                 val total = checkedItems.size
                 for ((idx, item) in checkedItems.withIndex()) {
                     _uiState.update { cur ->
@@ -2295,7 +2326,7 @@ class OpenIvViewModel(application: Application) : AndroidViewModel(application) 
                     val runRes = runCatching {
                         OivInstaller.installToGameFolder(
                             pkg = item.pkg,
-                            gameRoot = gameRoot,
+                            gameRoot = effectiveRoot,
                             keyStore = keyStore,
                             selectedTaskIndices = item.customSelectedTasks,
                             selectedAddIndices = item.customSelectedAdds,
@@ -2305,16 +2336,34 @@ class OpenIvViewModel(application: Application) : AndroidViewModel(application) 
                             _uiState.update { cur -> cur.copy(oivLog = appendOivLog(cur.oivLog, line)) }
                         }
                     }
-                    runRes.onSuccess { count ->
-                        okPackages++
+                    runRes.onSuccess { res ->
+                        val (nextStatus, msg) = when {
+                            res.installedCount > 0 && res.failedCount == 0 && res.notFoundCount == 0 -> {
+                                okPackages++
+                                OivBatchStatus.DONE to "${res.installedCount} target terinstal"
+                            }
+                            res.installedCount > 0 && res.failedCount == 0 -> {
+                                okPackages++
+                                OivBatchStatus.DONE to "${res.installedCount} terinstal (${res.notFoundCount} tidak ada)"
+                            }
+                            res.installedCount > 0 -> {
+                                failPackages++
+                                OivBatchStatus.FAILED to "${res.installedCount} ok, ${res.failedCount} gagal"
+                            }
+                            res.failedCount > 0 || res.notFoundCount > 0 -> {
+                                failPackages++
+                                OivBatchStatus.FAILED to "0 terinstal (${res.failedCount} error, ${res.notFoundCount} tidak ketemu)"
+                            }
+                            else -> {
+                                skippedPackages++
+                                OivBatchStatus.SKIPPED to "Dilewati (${res.skippedCount} item)"
+                            }
+                        }
                         _uiState.update { cur ->
                             cur.copy(
                                 oivBatchQueue = cur.oivBatchQueue.map { q ->
                                     if (q.id == item.id) {
-                                        q.copy(
-                                            status = OivBatchStatus.DONE,
-                                            resultMessage = "$count target terinstal"
-                                        )
+                                        q.copy(status = nextStatus, resultMessage = msg)
                                     } else q
                                 }
                             )
@@ -2334,14 +2383,21 @@ class OpenIvViewModel(application: Application) : AndroidViewModel(application) 
                         }
                     }
                 }
-                okPackages to failPackages
+                Triple(okPackages, failPackages, skippedPackages)
             }
 
-            val (okCount, failCount) = summary
-            val doneMsg = if (failCount == 0) {
-                "✅ Batch selesai: semua $okCount paket .OIV berhasil diinstal!"
-            } else {
-                "⚠️ Batch selesai: $okCount berhasil, $failCount gagal (cek log)."
+            val (okCount, failCount, skipCount) = summary
+            val doneMsg = when {
+                okCount > 0 && failCount == 0 && skipCount == 0 ->
+                    "✅ Batch selesai: semua $okCount paket .OIV berhasil diinstal!"
+                okCount > 0 && failCount == 0 ->
+                    "✅ Batch selesai: $okCount paket terinstal, $skipCount dilewati."
+                okCount == 0 && failCount > 0 ->
+                    "❌ Batch gagal: $failCount paket gagal (0 terinstal). Cek log!"
+                failCount > 0 ->
+                    "⚠️ Batch selesai sebagian: $okCount berhasil, $failCount gagal (cek log)."
+                else ->
+                    "ℹ️ Tidak ada perubahan yang diterapkan ($skipCount paket dilewati)."
             }
             _uiState.update { cur ->
                 cur.copy(
@@ -2357,8 +2413,9 @@ class OpenIvViewModel(application: Application) : AndroidViewModel(application) 
     /* ---------- DLC & Backup (.bak) Manager ---------- */
 
     private fun saveLastGameDir(dir: File) {
-        prefs.edit().putString("last_game_dir", dir.absolutePath).apply()
-        _uiState.update { it.copy(fileBrowserPath = dir, savedGameDir = dir) }
+        val normalized = OivInstaller.normalizeGameRootOrNull(dir) ?: dir
+        prefs.edit().putString("last_game_dir", normalized.absolutePath).apply()
+        _uiState.update { it.copy(fileBrowserPath = normalized, savedGameDir = normalized) }
     }
 
     private fun refreshManagerCandidatesAndSaved() {
@@ -2368,12 +2425,15 @@ class OpenIvViewModel(application: Application) : AndroidViewModel(application) 
                 GameModManager.detectCandidateGameFolders()
             }
             val savedPath = prefs.getString("last_game_dir", null)
-            val savedDir = savedPath?.let { File(it) }?.takeIf { it.isDirectory }
+            val savedDir = savedPath?.let { OivInstaller.normalizeGameRootOrNull(File(it)) }
+            if (savedDir != null && savedDir.absolutePath != savedPath) {
+                prefs.edit().putString("last_game_dir", savedDir.absolutePath).apply()
+            }
             val resolvedSaved = savedDir ?: candidates.firstOrNull()
             _uiState.update {
                 it.copy(
                     candidateGameFolders = candidates,
-                    savedGameDir = it.savedGameDir ?: resolvedSaved
+                    savedGameDir = resolvedSaved
                 )
             }
             if (_uiState.value.managerGameRoot == null) {
@@ -2385,17 +2445,23 @@ class OpenIvViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun loadGameWorkspace(gameRoot: File) {
-        saveLastGameDir(gameRoot)
+        val normalized = OivInstaller.normalizeGameRootOrNull(gameRoot) ?: gameRoot
+        if (OivInstaller.normalizeGameRootOrNull(gameRoot) != null) {
+            saveLastGameDir(normalized)
+        }
         viewModelScope.launch {
             _uiState.update {
                 it.copy(
                     isBusy = true,
-                    managerGameRoot = gameRoot,
-                    statusMessage = "Memindai dlclist.xml & file .bak di ${gameRoot.name}..."
+                    managerGameRoot = normalized,
+                    statusMessage = "Memindai dlclist.xml & file .bak di ${normalized.name}..."
                 )
             }
             val scan = withContext(Dispatchers.IO) {
-                GameModManager.scanWorkspace(gameRoot, keyStore)
+                GameModManager.scanWorkspace(normalized, keyStore)
+            }
+            if (scan.updateRpfFile != null) {
+                saveLastGameDir(scan.gameRoot)
             }
             _uiState.update {
                 it.copy(
