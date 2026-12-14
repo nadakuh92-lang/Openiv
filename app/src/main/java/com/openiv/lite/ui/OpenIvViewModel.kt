@@ -40,9 +40,15 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.BufferedOutputStream
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.nio.charset.StandardCharsets
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
 
 enum class AppTab { RPF, OIV }
 
@@ -1282,13 +1288,32 @@ class OpenIvViewModel(application: Application) : AndroidViewModel(application) 
 
     /* ---------- OIV Installer ---------- */
 
+    private fun oivWorkDir(): File = File(app.cacheDir, "rpf_work").apply { mkdirs() }
+
+    private fun cleanOldOivTempFiles() {
+        File(app.cacheDir, "rpf_work").listFiles()
+            ?.filter { it.name.startsWith("oiv_") }
+            ?.forEach { it.delete() }
+    }
+
     fun openOivPackageUri(uri: Uri) {
         viewModelScope.launch {
-            _uiState.update { it.copy(isBusy = true, statusMessage = "Membaca paket .OIV...") }
+            val name = withContext(Dispatchers.IO) { DeviceStorage.getFileName(app, uri) }
+            _uiState.update { it.copy(isBusy = true, statusMessage = "Membuka paket $name...") }
             val res = withContext(Dispatchers.IO) {
                 runCatching {
-                    val bytes = DeviceStorage.readUriBytes(app, uri)
-                    OivInstaller.parsePackage(bytes)
+                    val direct = DeviceStorage.resolveDirectFileIfReadable(app, uri)
+                    val oivFile = if (direct != null) {
+                        cleanOldOivTempFiles()
+                        direct
+                    } else {
+                        _uiState.update {
+                            it.copy(statusMessage = "Menyalin $name ke penyimpanan sementara...")
+                        }
+                        DeviceStorage.copyUriToTempFile(app, uri, name, cleanPrefix = "oiv_pkg_")
+                    }
+                    _uiState.update { it.copy(statusMessage = "Membaca assembly.xml dari $name...") }
+                    OivInstaller.parsePackage(oivFile)
                 }
             }
             res.onSuccess { pkg ->
@@ -1296,7 +1321,7 @@ class OpenIvViewModel(application: Application) : AndroidViewModel(application) 
                     it.copy(
                         isBusy = false,
                         oivPackage = pkg,
-                        oivLog = "Log instalasi: paket '${pkg.name}' siap.",
+                        oivLog = "Log instalasi: paket '${pkg.name}' siap (${pkg.entryNames.size} file).",
                         statusMessage = "OIV '${pkg.name}' siap."
                     )
                 }
@@ -1309,22 +1334,48 @@ class OpenIvViewModel(application: Application) : AndroidViewModel(application) 
     fun exportOivModsZip() {
         val pkg = _uiState.value.oivPackage ?: return
         viewModelScope.launch {
-            _uiState.update { it.copy(isBusy = true, oivLog = it.oivLog + "\n⏳ Mengemas file paket OIV ke ZIP...") }
+            _uiState.update { it.copy(isBusy = true, oivLog = it.oivLog + "\n⏳ Mengemas file paket OIV ke ZIP (streaming)...") }
             val res = withContext(Dispatchers.IO) {
                 runCatching {
-                    val items = pkg.modsAdds.mapNotNull { a ->
-                        val d = OivInstaller.findContent(pkg.entries, a.source) ?: return@mapNotNull null
-                        val cleanDst = a.destination.replace('\\', '/').trimStart('/')
-                            .replace(Regex("^mods/", RegexOption.IGNORE_CASE), "")
-                            .replace(Regex("^x64/", RegexOption.IGNORE_CASE), "android/")
-                        val fn = cleanDst.substringAfterLast('/')
-                        val outData = OivInstaller.maybeDecryptRpfBytes(fn, d, keyStore) { line ->
-                            _uiState.update { st -> st.copy(oivLog = st.oivLog + "\n" + line) }
+                    val workDir = oivWorkDir()
+                    val outZipTmp = File.createTempFile("oiv_export_", ".zip", workDir)
+                    var addedCount = 0
+                    try {
+                        ZipFile(pkg.oivFile).use { zip ->
+                            ZipOutputStream(BufferedOutputStream(FileOutputStream(outZipTmp), 262144)).use { zos ->
+                                for (a in pkg.modsAdds) {
+                                    val ze = OivInstaller.findContentZipEntry(zip, a.source) ?: continue
+                                    val cleanDst = a.destination.replace('\\', '/').trimStart('/')
+                                        .replace(Regex("^mods/", RegexOption.IGNORE_CASE), "")
+                                        .replace(Regex("^x64/", RegexOption.IGNORE_CASE), "android/")
+                                    val fn = cleanDst.substringAfterLast('/').ifEmpty { "file.bin" }
+                                    val stageTmp = File.createTempFile("oiv_stage_", "_$fn", workDir)
+                                    var decResult: Pair<File, Boolean>? = null
+                                    try {
+                                        OivInstaller.copyZipEntryToFile(zip, ze, stageTmp)
+                                        decResult = OivInstaller.maybeDecryptRpfFile(stageTmp, fn, keyStore) { line ->
+                                            _uiState.update { st -> st.copy(oivLog = st.oivLog + "\n" + line) }
+                                        }
+                                        val srcForZip = decResult.first
+                                        zos.putNextEntry(ZipEntry(cleanDst))
+                                        FileInputStream(srcForZip).use { fis ->
+                                            fis.copyTo(zos, 262144)
+                                        }
+                                        zos.closeEntry()
+                                        addedCount++
+                                    } finally {
+                                        if (decResult != null && decResult.second) decResult.first.delete()
+                                        stageTmp.delete()
+                                    }
+                                }
+                                zos.flush()
+                            }
                         }
-                        ZipItem(cleanDst, outData)
+                        require(addedCount > 0) { "Konten tambahan tidak ditemukan." }
+                        DeviceStorage.saveExportFile(app, "oiv_mods_folder.zip", outZipTmp)
+                    } finally {
+                        outZipTmp.delete()
                     }
-                    require(items.isNotEmpty()) { "Konten tambahan tidak ditemukan." }
-                    DeviceStorage.saveExport(app, "oiv_mods_folder.zip", BinaryUtils.zipBuild(items))
                 }
             }
             _uiState.update { st ->
@@ -1347,13 +1398,38 @@ class OpenIvViewModel(application: Application) : AndroidViewModel(application) 
             _uiState.update { it.copy(isBusy = true, oivLog = it.oivLog + "\n▶ Mengekspor $fn...") }
             val res = withContext(Dispatchers.IO) {
                 runCatching {
-                    val raw = OivInstaller.findContent(pkg.entries, item.source)
-                        ?: error("File '${item.source}' tidak ditemukan di dalam paket .OIV.")
-                    val finalBytes = OivInstaller.maybeDecryptRpfBytes(fn, raw, keyStore) { line ->
-                        _uiState.update { st -> st.copy(oivLog = st.oivLog + "\n" + line) }
+                    val workDir = oivWorkDir()
+                    val stageTmp = File.createTempFile("oiv_add_", "_$fn", workDir)
+                    val outZipTmp = File.createTempFile("oiv_add_zip_", ".zip", workDir)
+                    var decResult: Pair<File, Boolean>? = null
+                    try {
+                        ZipFile(pkg.oivFile).use { zip ->
+                            val ze = OivInstaller.findContentZipEntry(zip, item.source)
+                                ?: error("File '${item.source}' tidak ditemukan di dalam paket .OIV.")
+                            _uiState.update { st ->
+                                st.copy(oivLog = st.oivLog + "\n⏳ Mengekstrak $fn (%.1f MB)...".format(ze.size / 1048576.0))
+                            }
+                            OivInstaller.copyZipEntryToFile(zip, ze, stageTmp)
+                        }
+                        decResult = OivInstaller.maybeDecryptRpfFile(stageTmp, fn, keyStore) { line ->
+                            _uiState.update { st -> st.copy(oivLog = st.oivLog + "\n" + line) }
+                        }
+                        val srcForZip = decResult.first
+                        ZipOutputStream(BufferedOutputStream(FileOutputStream(outZipTmp), 262144)).use { zos ->
+                            zos.putNextEntry(ZipEntry(fn))
+                            FileInputStream(srcForZip).use { fis ->
+                                fis.copyTo(zos, 262144)
+                            }
+                            zos.closeEntry()
+                            zos.flush()
+                        }
+                        val outZipName = fn.replace(Regex("\\.rpf$", RegexOption.IGNORE_CASE), "") + "_oiv.zip"
+                        DeviceStorage.saveExportFile(app, outZipName, outZipTmp)
+                    } finally {
+                        if (decResult != null && decResult.second) decResult.first.delete()
+                        stageTmp.delete()
+                        outZipTmp.delete()
                     }
-                    val outZip = fn.replace(Regex("\\.rpf$", RegexOption.IGNORE_CASE), "") + "_oiv.zip"
-                    DeviceStorage.saveExport(app, outZip, BinaryUtils.zipBuild(listOf(ZipItem(fn, finalBytes))))
                 }
             }
             _uiState.update { st ->
@@ -1382,16 +1458,39 @@ class OpenIvViewModel(application: Application) : AndroidViewModel(application) 
             _uiState.update { it.copy(isBusy = true, oivLog = "▶ Instalasi ke $name...") }
             val res = withContext(Dispatchers.IO) {
                 runCatching {
-                    val tempFile = DeviceStorage.copyUriToTempFile(app, uri, name)
-                    val arch = Rpf7Engine.parseRpf(FileByteSource(tempFile), name, keyStore)
-                    val layer = RpfLayer(arch)
-                    OivInstaller.runOps(layer, task.element, pkg.entries, keyStore) { line ->
-                        _uiState.update { st -> st.copy(oivLog = st.oivLog + "\n" + line) }
+                    val workDir = oivWorkDir()
+                    val direct = DeviceStorage.resolveDirectFileIfReadable(app, uri)
+                    val copiedTarget = if (direct == null) {
+                        DeviceStorage.copyUriToTempFile(app, uri, name, cleanPrefix = "oiv_target_")
+                    } else null
+                    val targetFile = direct ?: copiedTarget!!
+                    val outRpfTmp = File.createTempFile("oiv_rebuilt_", ".rpf", workDir)
+                    val outZipTmp = File.createTempFile("oiv_rebuilt_zip_", ".zip", workDir)
+                    try {
+                        val arch = Rpf7Engine.parseRpf(FileByteSource(targetFile), name, keyStore)
+                        val layer = RpfLayer(arch, fileHandle = targetFile)
+                        ZipFile(pkg.oivFile).use { zip ->
+                            OivInstaller.runOps(layer, task.element, zip, keyStore) { line ->
+                                _uiState.update { st -> st.copy(oivLog = st.oivLog + "\n" + line) }
+                            }
+                        }
+                        _uiState.update { it.copy(oivLog = it.oivLog + "\n⏳ Membangun ulang RPF...") }
+                        Rpf7Engine.rebuildToFile(layer, outRpfTmp, keyStore)
+                        ZipOutputStream(BufferedOutputStream(FileOutputStream(outZipTmp), 262144)).use { zos ->
+                            zos.putNextEntry(ZipEntry(name))
+                            FileInputStream(outRpfTmp).use { fis ->
+                                fis.copyTo(zos, 262144)
+                            }
+                            zos.closeEntry()
+                            zos.flush()
+                        }
+                        val outName = name.replace(Regex("\\.rpf$", RegexOption.IGNORE_CASE), "") + "_oiv.zip"
+                        DeviceStorage.saveExportFile(app, outName, outZipTmp)
+                    } finally {
+                        copiedTarget?.delete()
+                        outRpfTmp.delete()
+                        outZipTmp.delete()
                     }
-                    _uiState.update { it.copy(oivLog = it.oivLog + "\n⏳ Membangun ulang RPF...") }
-                    val rebuilt = Rpf7Engine.rebuildToBytes(layer, keyStore)
-                    val outName = name.replace(Regex("\\.rpf$", RegexOption.IGNORE_CASE), "") + "_oiv.zip"
-                    DeviceStorage.saveExport(app, outName, BinaryUtils.zipBuild(listOf(ZipItem(name, rebuilt))))
                 }
             }
             _uiState.update { st ->
@@ -1413,13 +1512,31 @@ class OpenIvViewModel(application: Application) : AndroidViewModel(application) 
             _uiState.update { it.copy(isBusy = true, oivLog = "▶ Membuat $rn baru...") }
             val res = withContext(Dispatchers.IO) {
                 runCatching {
-                    val layer = RpfLayer(Rpf7Engine.createEmpty(rn))
-                    OivInstaller.runOps(layer, task.element, pkg.entries, keyStore) { line ->
-                        _uiState.update { st -> st.copy(oivLog = st.oivLog + "\n" + line) }
+                    val workDir = oivWorkDir()
+                    val outRpfTmp = File.createTempFile("oiv_new_", ".rpf", workDir)
+                    val outZipTmp = File.createTempFile("oiv_new_zip_", ".zip", workDir)
+                    try {
+                        val layer = RpfLayer(Rpf7Engine.createEmpty(rn))
+                        ZipFile(pkg.oivFile).use { zip ->
+                            OivInstaller.runOps(layer, task.element, zip, keyStore) { line ->
+                                _uiState.update { st -> st.copy(oivLog = st.oivLog + "\n" + line) }
+                            }
+                        }
+                        Rpf7Engine.rebuildToFile(layer, outRpfTmp, keyStore)
+                        ZipOutputStream(BufferedOutputStream(FileOutputStream(outZipTmp), 262144)).use { zos ->
+                            zos.putNextEntry(ZipEntry(rn))
+                            FileInputStream(outRpfTmp).use { fis ->
+                                fis.copyTo(zos, 262144)
+                            }
+                            zos.closeEntry()
+                            zos.flush()
+                        }
+                        val outName = rn.replace(Regex("\\.rpf$", RegexOption.IGNORE_CASE), "") + "_baru.zip"
+                        DeviceStorage.saveExportFile(app, outName, outZipTmp)
+                    } finally {
+                        outRpfTmp.delete()
+                        outZipTmp.delete()
                     }
-                    val rebuilt = Rpf7Engine.rebuildToBytes(layer, keyStore)
-                    val outName = rn.replace(Regex("\\.rpf$", RegexOption.IGNORE_CASE), "") + "_baru.zip"
-                    DeviceStorage.saveExport(app, outName, BinaryUtils.zipBuild(listOf(ZipItem(rn, rebuilt))))
                 }
             }
             _uiState.update { st ->
@@ -1449,6 +1566,7 @@ class OpenIvViewModel(application: Application) : AndroidViewModel(application) 
 
     override fun onCleared() {
         AwcCodec.stopPlayback()
+        cleanOldOivTempFiles()
         super.onCleared()
     }
 }

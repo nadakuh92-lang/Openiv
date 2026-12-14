@@ -82,6 +82,23 @@ object DeviceStorage {
         }
     }
 
+    fun atomicWriteFromFile(target: File, source: File) {
+        atomicWriteFile(target) { tmp ->
+            FileInputStream(source).use { input ->
+                FileOutputStream(tmp).use { fos ->
+                    val buf = ByteArray(262144)
+                    while (true) {
+                        val r = input.read(buf)
+                        if (r <= 0) break
+                        fos.write(buf, 0, r)
+                    }
+                    fos.flush()
+                    fos.fd.sync()
+                }
+            }
+        }
+    }
+
     /**
      * Menyalin file ke .bak hanya jika .bak belum ada (mempertahankan salinan asli).
      */
@@ -116,10 +133,20 @@ object DeviceStorage {
     }
 
     fun saveExport(context: Context, fileName: String, data: ByteArray): String {
+        val tmp = File(context.cacheDir, "exp_${System.currentTimeMillis()}_${fileName.replace('/', '_')}")
+        return try {
+            FileOutputStream(tmp).use { it.write(data) }
+            saveExportFile(context, fileName, tmp)
+        } finally {
+            tmp.delete()
+        }
+    }
+
+    fun saveExportFile(context: Context, fileName: String, sourceFile: File): String {
         if (hasStorageAccess(context)) {
             val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "OpenIV")
             val target = File(dir, fileName)
-            atomicWriteBytes(target, data)
+            atomicWriteFromFile(target, sourceFile)
             return target.absolutePath
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -138,13 +165,15 @@ object DeviceStorage {
             val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
                 ?: throw IllegalStateException("Gagal membuat file di folder Download/OpenIV.")
             context.contentResolver.openOutputStream(uri)?.use { out ->
-                out.write(data)
+                FileInputStream(sourceFile).use { input ->
+                    input.copyTo(out, 262144)
+                }
                 out.flush()
             } ?: throw IllegalStateException("Gagal menulis ke MediaStore Downloads.")
             return "Download/OpenIV/$fileName"
         }
         val fallback = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), fileName)
-        atomicWriteBytes(fallback, data)
+        atomicWriteFromFile(fallback, sourceFile)
         return fallback.absolutePath
     }
 
@@ -163,9 +192,30 @@ object DeviceStorage {
             ?: throw IllegalStateException("Gagal membaca file dari URI.")
     }
 
-    fun copyUriToTempFile(context: Context, uri: Uri, name: String): File {
+    fun resolveDirectFileIfReadable(context: Context, uri: Uri): File? {
+        if (!hasStorageAccess(context)) return null
+        if (uri.scheme == "file") {
+            val f = uri.path?.let { File(it) }
+            if (f != null && f.isFile && f.canRead()) return f
+        }
+        if (uri.authority == "com.android.externalstorage.documents") {
+            val docId = runCatching { android.provider.DocumentsContract.getDocumentId(uri) }.getOrNull()
+            if (docId != null && docId.startsWith("primary:", ignoreCase = true)) {
+                val rel = docId.substringAfter(':')
+                val f = File(Environment.getExternalStorageDirectory(), rel)
+                if (f.isFile && f.canRead()) return f
+            }
+        }
+        return null
+    }
+
+    fun copyUriToTempFile(context: Context, uri: Uri, name: String, cleanPrefix: String? = null): File {
         val dir = File(context.cacheDir, "rpf_work").apply { mkdirs() }
-        val out = File(dir, "${System.currentTimeMillis()}_${name.replace('/', '_')}")
+        if (cleanPrefix != null) {
+            dir.listFiles()?.filter { it.name.startsWith(cleanPrefix) }?.forEach { it.delete() }
+        }
+        val prefix = cleanPrefix ?: "${System.currentTimeMillis()}_"
+        val out = File(dir, "${prefix}${name.replace('/', '_')}")
         context.contentResolver.openInputStream(uri)?.use { input ->
             FileOutputStream(out).use { fos ->
                 input.copyTo(fos, 262144)
