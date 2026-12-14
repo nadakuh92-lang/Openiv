@@ -7,7 +7,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: unzip -q OpenIV-Lite-Android.zip -d proj
+      - run: unzip -q OpenIV-Lite-Android-fixed.zip -d proj
       - name: Tambah izin INTERNET
         run: |
           sed -i '/<manifest/a\    <uses-permission android:name="android.permission.INTERNET" />' proj/app/src/main/AndroidManifest.xml
@@ -22,5 +22,5 @@ jobs:
         working-directory: proj
       - uses: actions/upload-artifact@v4
         with:
-          name: OpenIV-Lite-APK
+          name: OpenIV-Lite-Android-fixed.apk
           path: proj/app/build/outputs/apk/debug/app-debug.apk
