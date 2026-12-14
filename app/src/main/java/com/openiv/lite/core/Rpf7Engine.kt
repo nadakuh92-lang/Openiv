@@ -7,6 +7,7 @@ import com.openiv.lite.crypto.NgKeySet
 import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.OutputStream
 import java.nio.charset.StandardCharsets
@@ -69,11 +70,18 @@ class RpfLayer(
     val archive: RpfArchive,
     val dirStack: MutableList<RpfEntry.Directory> = mutableListOf(),
     val modified: MutableMap<RpfEntry, ByteArray> = mutableMapOf(),
+    val modifiedFiles: MutableMap<RpfEntry, File> = mutableMapOf(),
+    val tempFiles: MutableList<File> = mutableListOf(),
     val parentEntry: RpfEntry? = null,
     val fileHandle: File? = null
 ) {
     val currentDir: RpfEntry.Directory
         get() = dirStack.lastOrNull() ?: archive.root
+
+    fun cleanupTempFiles() {
+        tempFiles.forEach { runCatching { it.delete() } }
+        tempFiles.clear()
+    }
 }
 
 class RpfEncryptionException(
@@ -264,6 +272,7 @@ object Rpf7Engine {
         keyStore: KeyStoreManager? = null
     ): ByteArray {
         layer.modified[entry]?.let { return it }
+        layer.modifiedFiles[entry]?.let { return it.readBytes() }
         val src = layer.archive.source
         return when (entry) {
             is RpfEntry.Directory -> ByteArray(0)
@@ -471,7 +480,7 @@ object Rpf7Engine {
         if (data.size >= 16 && BinaryUtils.i32le(data, 0) == MAGIC_RSC7) {
             return RpfEntry.Resource(
                 name = name,
-                fileSize = data.size,
+                fileSize = minOf(0xFFFFFF, data.size),
                 offsetBlocks = 0,
                 systemFlags = BinaryUtils.i32le(data, 8),
                 graphicsFlags = BinaryUtils.i32le(data, 12)
@@ -487,6 +496,173 @@ object Rpf7Engine {
         )
     }
 
+    fun entryFromFile(name: String, file: File): RpfEntry {
+        val len = file.length()
+        if (len >= 16L) {
+            val hdr = FileByteSource(file).readSlice(0L, 16)
+            if (hdr.size >= 16 && BinaryUtils.i32le(hdr, 0) == MAGIC_RSC7) {
+                return RpfEntry.Resource(
+                    name = name,
+                    fileSize = minOf(0xFFFFFFL, len).toInt(),
+                    offsetBlocks = 0,
+                    systemFlags = BinaryUtils.i32le(hdr, 8),
+                    graphicsFlags = BinaryUtils.i32le(hdr, 12)
+                )
+            }
+        }
+        return RpfEntry.Binary(
+            name = name,
+            compressedSize = 0,
+            uncompressedSize = len.toInt(),
+            offsetBlocks = 0,
+            isEncrypted = false,
+            flags = 0
+        )
+    }
+
+    /**
+     * Mengekstrak entri RPF7 ke File di disk secara streaming agar file besar (> 100 MB, mis. RPF bersarang)
+     * tidak memakan RAM.
+     */
+    fun extractEntryToFile(
+        layer: RpfLayer,
+        entry: RpfEntry,
+        outFile: File,
+        keyStore: KeyStoreManager? = null
+    ) {
+        layer.modifiedFiles[entry]?.let { srcFile ->
+            FileInputStream(srcFile).use { fis ->
+                FileOutputStream(outFile).use { fos ->
+                    fis.copyTo(fos, 262144)
+                    fos.flush()
+                }
+            }
+            return
+        }
+        layer.modified[entry]?.let { bytes ->
+            FileOutputStream(outFile).use { it.write(bytes) }
+            return
+        }
+        val src = layer.archive.source
+        when (entry) {
+            is RpfEntry.Directory -> FileOutputStream(outFile).use { }
+            is RpfEntry.Resource -> {
+                val offset = entry.offsetBlocks.toLong() * 512L
+                var sz = entry.fileSize
+                if (sz == 0xFFFFFF) {
+                    val hdr = src.readSlice(offset, 16)
+                    if (hdr.size >= 16) {
+                        sz = (hdr[7].toInt() and 0xFF) or
+                            ((hdr[14].toInt() and 0xFF) shl 8) or
+                            ((hdr[5].toInt() and 0xFF) shl 16) or
+                            ((hdr[2].toInt() and 0xFF) shl 24)
+                    }
+                }
+                FileOutputStream(outFile).use { fos ->
+                    src.copySliceTo(offset, sz.toLong(), fos)
+                    fos.flush()
+                }
+            }
+            is RpfEntry.Binary -> {
+                if (entry.compressedSize > 0) {
+                    val bytes = readBinaryEntryBytes(layer, entry, keyStore)
+                    FileOutputStream(outFile).use { it.write(bytes) }
+                    return
+                }
+                val offset = entry.offsetBlocks.toLong() * 512L
+                val totalLen = entry.uncompressedSize.toLong() and 0xFFFFFFFFL
+                if (!entry.isEncrypted || totalLen == 0L) {
+                    FileOutputStream(outFile).use { fos ->
+                        src.copySliceTo(offset, totalLen, fos)
+                        fos.flush()
+                    }
+                    return
+                }
+
+                // Tentukan mode dekripsi blok 16-byte dari 16-byte pertama, lalu stream per 256 KB
+                val hdr = src.readSlice(offset, minOf(512L, totalLen).toInt())
+                val archEnc = layer.archive.encryption
+                val aesKey = keyStore?.aesKey
+                val ng = keyStore?.ngKeySet
+                val rounds = keyStore?.aesRounds ?: 16
+                val altRounds = if (rounds == 16) 1 else 16
+
+                // 0=plain, 1=NG, 2=AES(rounds), 3=AES(altRounds)
+                var chosenMode = when (archEnc) {
+                    RpfEncryption.NG -> {
+                        if (ng == null) {
+                            throw RpfEncryptionException(
+                                RpfEncryption.NG,
+                                "'${entry.name}' terenkripsi NG. Impor Kunci & Tabel NG di menu Kunci AES/NG."
+                            )
+                        }
+                        1
+                    }
+                    RpfEncryption.AES -> {
+                        if (aesKey == null) {
+                            throw RpfEncryptionException(
+                                RpfEncryption.AES,
+                                "'${entry.name}' terenkripsi AES. Impor Kunci AES di menu Kunci AES/NG."
+                            )
+                        }
+                        2
+                    }
+                    else -> when {
+                        ng != null -> 1
+                        aesKey != null -> 2
+                        else -> throw RpfEncryptionException(
+                            RpfEncryption.NG,
+                            "'${entry.name}' terenkripsi. Muat kunci AES atau NG di menu Kunci AES/NG."
+                        )
+                    }
+                }
+
+                if ((archEnc == RpfEncryption.OPEN || archEnc == RpfEncryption.NONE) &&
+                    entry.name.endsWith(".rpf", ignoreCase = true) && hdr.size >= 16
+                ) {
+                    val tryModes = listOfNotNull(
+                        if (ng != null) 1 else null,
+                        if (aesKey != null) 2 else null,
+                        if (aesKey != null) 3 else null,
+                        0
+                    )
+                    for (m in tryModes) {
+                        val decHdr = when (m) {
+                            1 -> NgCipher.decryptData(hdr, ng!!.getKey(entry.name, totalLen), ng.tables)
+                            2 -> AesCipher.decryptAesEcb(hdr, aesKey!!, rounds)
+                            3 -> AesCipher.decryptAesEcb(hdr, aesKey!!, altRounds)
+                            else -> hdr
+                        }
+                        if (BinaryUtils.i32le(decHdr, 0) == MAGIC_RPF7) {
+                            chosenMode = m
+                            break
+                        }
+                    }
+                }
+
+                val ngKeyWords = if (chosenMode == 1) ng!!.getKey(entry.name, totalLen) else null
+                val chunkBytes = 262144 // Kelipatan 16 byte
+                var pos = 0L
+                BufferedOutputStream(FileOutputStream(outFile), chunkBytes).use { bos ->
+                    while (pos < totalLen) {
+                        val step = minOf(chunkBytes.toLong(), totalLen - pos).toInt()
+                        val slice = src.readSlice(offset + pos, step)
+                        if (slice.isEmpty()) break
+                        val dec = when (chosenMode) {
+                            1 -> NgCipher.decryptData(slice, ngKeyWords!!, ng!!.tables)
+                            2 -> AesCipher.decryptAesEcb(slice, aesKey!!, rounds)
+                            3 -> AesCipher.decryptAesEcb(slice, aesKey!!, altRounds)
+                            else -> slice
+                        }
+                        bos.write(dec)
+                        pos += slice.size
+                    }
+                    bos.flush()
+                }
+            }
+        }
+    }
+
     /**
      * Mengubah arsip RPF (termasuk AES/NG) menjadi OPEN dan opsional mendekripsi semua RPF bersarang di dalamnya.
      */
@@ -497,16 +673,20 @@ object Rpf7Engine {
         outputFile: File,
         onProgress: (String) -> Unit = {}
     ): RpfArchive {
-        if (decryptNestedRpfs) {
-            suspendWalkDecrypt(layer, keyStore, onProgress)
+        try {
+            if (decryptNestedRpfs) {
+                suspendWalkDecrypt(layer, keyStore, onProgress)
+            }
+            rebuildToFile(
+                layer = layer,
+                outputFile = outputFile,
+                keyStore = keyStore,
+                targetEncryption = RpfEncryption.OPEN
+            )
+            return parseRpf(FileByteSource(outputFile), layer.archive.name, keyStore)
+        } finally {
+            layer.cleanupTempFiles()
         }
-        rebuildToFile(
-            layer = layer,
-            outputFile = outputFile,
-            keyStore = keyStore,
-            targetEncryption = RpfEncryption.OPEN
-        )
-        return parseRpf(FileByteSource(outputFile), layer.archive.name, keyStore)
     }
 
     private fun suspendWalkDecrypt(
@@ -521,15 +701,28 @@ object Rpf7Engine {
                     is RpfEntry.Binary -> {
                         if (child.name.endsWith(".rpf", ignoreCase = true)) {
                             onProgress("Memeriksa RPF bersarang: ${child.name}...")
-                            val bytes = readEntryBytes(layer, child, keyStore)
-                            val nestedArch = parseRpf(MemoryByteSource(bytes), child.name, keyStore)
-                            if (nestedArch.encryption == RpfEncryption.AES || nestedArch.encryption == RpfEncryption.NG || hasEncryptedBinary(nestedArch.root)) {
-                                val nestedLayer = RpfLayer(nestedArch)
-                                suspendWalkDecrypt(nestedLayer, keyStore, onProgress)
-                                val baos = ByteArrayOutputStream()
-                                rebuildToStream(nestedLayer, baos, keyStore, RpfEncryption.OPEN)
-                                layer.modified[child] = baos.toByteArray()
-                                onProgress("✔ RPF bersarang didekripsi: ${child.name}")
+                            val nestedInTmp = File.createTempFile("rpf_nest_in_", ".rpf")
+                            var keepOut = false
+                            val nestedOutTmp = File.createTempFile("rpf_nest_out_", ".rpf")
+                            try {
+                                extractEntryToFile(layer, child, nestedInTmp, keyStore)
+                                val nestedArch = parseRpf(FileByteSource(nestedInTmp), child.name, keyStore)
+                                if (nestedArch.encryption == RpfEncryption.AES || nestedArch.encryption == RpfEncryption.NG || hasEncryptedBinary(nestedArch.root)) {
+                                    val nestedLayer = RpfLayer(nestedArch, fileHandle = nestedInTmp)
+                                    try {
+                                        suspendWalkDecrypt(nestedLayer, keyStore, onProgress)
+                                        rebuildToFile(nestedLayer, nestedOutTmp, keyStore, RpfEncryption.OPEN)
+                                    } finally {
+                                        nestedLayer.cleanupTempFiles()
+                                    }
+                                    layer.modifiedFiles[child] = nestedOutTmp
+                                    layer.tempFiles += nestedOutTmp
+                                    keepOut = true
+                                    onProgress("✔ RPF bersarang didekripsi: ${child.name}")
+                                }
+                            } finally {
+                                nestedInTmp.delete()
+                                if (!keepOut) nestedOutTmp.delete()
                             }
                         }
                     }
@@ -559,6 +752,7 @@ object Rpf7Engine {
         var nameOffset: Int = 0,
         var offsetBlocks: Int = 0,
         // binary
+        val rawKeepSourceFile: File? = null,
         val rawKeepSourceOffset: Long = -1L,
         val rawKeepLength: Int = 0,
         var payloadBytes: ByteArray? = null,
@@ -654,7 +848,63 @@ object Rpf7Engine {
                     is RpfEntry.Directory -> node.children += cloneDir(c, false)
                     is RpfEntry.Binary -> {
                         val modifiedBytes = layer.modified[c]
-                        if (modifiedBytes == null && (!c.isEncrypted || !forceDecryptUntouched)) {
+                        val modifiedFile = layer.modifiedFiles[c]
+                        val storeOnly = c.name.endsWith(".rpf", ignoreCase = true) ||
+                            c.name.endsWith(".awc", ignoreCase = true)
+                        if (modifiedFile != null) {
+                            val fileLen = modifiedFile.length()
+                            if (outEnc != RpfEncryption.AES && (storeOnly || fileLen > 16L * 1024L * 1024L)) {
+                                node.children += FlatNode(
+                                    kind = 1,
+                                    name = c.name,
+                                    rawKeepSourceFile = modifiedFile,
+                                    rawKeepSourceOffset = 0L,
+                                    rawKeepLength = fileLen.toInt(),
+                                    compressedSize = 0,
+                                    uncompressedSize = fileLen.toInt(),
+                                    storeOnly = true,
+                                    flags = 0
+                                )
+                            } else if (fileLen <= 16L * 1024L * 1024L) {
+                                node.children += FlatNode(
+                                    kind = 1,
+                                    name = c.name,
+                                    payloadBytes = modifiedFile.readBytes(),
+                                    storeOnly = storeOnly,
+                                    flags = 0
+                                )
+                            } else {
+                                // File besar > 16 MB untuk arsip AES: enkripsi streaming ke file sementara
+                                val aesKey = keyStore?.aesKey
+                                    ?: throw RpfEncryptionException(RpfEncryption.AES, "Kunci AES belum tersedia untuk mengenkripsi arsip.")
+                                val encTmp = File.createTempFile("rpf_enc_", ".bin")
+                                layer.tempFiles += encTmp
+                                val chunk = 262144
+                                FileInputStream(modifiedFile).use { fis ->
+                                    BufferedOutputStream(FileOutputStream(encTmp), chunk).use { bos ->
+                                        val buf = ByteArray(chunk)
+                                        while (true) {
+                                            val r = fis.read(buf)
+                                            if (r <= 0) break
+                                            val slice = if (r == buf.size) buf else buf.copyOf(r)
+                                            bos.write(AesCipher.encryptAesEcb(slice, aesKey, keyStore.aesRounds))
+                                        }
+                                        bos.flush()
+                                    }
+                                }
+                                node.children += FlatNode(
+                                    kind = 1,
+                                    name = c.name,
+                                    rawKeepSourceFile = encTmp,
+                                    rawKeepSourceOffset = 0L,
+                                    rawKeepLength = encTmp.length().toInt(),
+                                    compressedSize = 0,
+                                    uncompressedSize = fileLen.toInt(),
+                                    storeOnly = true,
+                                    flags = 1
+                                )
+                            }
+                        } else if (modifiedBytes == null && (!c.isEncrypted || !forceDecryptUntouched)) {
                             // Pertahankan entri binary yang tidak diubah secara byte-per-byte beserta flags TOC aslinya
                             val rawLen = if (c.compressedSize > 0) c.compressedSize else c.uncompressedSize
                             val s0 = c.offsetBlocks.toLong() * 512L
@@ -667,11 +917,27 @@ object Rpf7Engine {
                                 uncompressedSize = c.uncompressedSize,
                                 flags = c.flags
                             )
+                        } else if (modifiedBytes == null && c.isEncrypted && forceDecryptUntouched &&
+                            c.compressedSize == 0 && (c.uncompressedSize > 4 * 1024 * 1024 || storeOnly)
+                        ) {
+                            // Dekripsi entri besar secara streaming ke file sementara agar tidak memakan RAM
+                            val decTmp = File.createTempFile("rpf_dec_", ".bin")
+                            layer.tempFiles += decTmp
+                            extractEntryToFile(layer, c, decTmp, keyStore)
+                            node.children += FlatNode(
+                                kind = 1,
+                                name = c.name,
+                                rawKeepSourceFile = decTmp,
+                                rawKeepSourceOffset = 0L,
+                                rawKeepLength = decTmp.length().toInt(),
+                                compressedSize = 0,
+                                uncompressedSize = decTmp.length().toInt(),
+                                storeOnly = true,
+                                flags = 0
+                            )
                         } else {
-                            // Entri dimodifikasi atau perlu didekripsi dari NG/AES -> OPEN
+                            // Entri dimodifikasi atau entri kecil perlu didekripsi dari NG/AES -> OPEN
                             val plainBytes = readEntryBytes(layer, c, keyStore)
-                            val storeOnly = c.name.endsWith(".rpf", ignoreCase = true) ||
-                                c.name.endsWith(".awc", ignoreCase = true)
                             node.children += FlatNode(
                                 kind = 1,
                                 name = c.name,
@@ -683,7 +949,24 @@ object Rpf7Engine {
                     }
                     is RpfEntry.Resource -> {
                         val modifiedBytes = layer.modified[c]
-                        if (modifiedBytes == null) {
+                        val modifiedFile = layer.modifiedFiles[c]
+                        if (modifiedFile != null) {
+                            val fileLen = modifiedFile.length()
+                            val hdr = FileByteSource(modifiedFile).readSlice(0L, 16)
+                            val isPlainRsc = hdr.size >= 16 && BinaryUtils.i32le(hdr, 0) == MAGIC_RSC7
+                            val sf = if (isPlainRsc) BinaryUtils.i32le(hdr, 8) else c.systemFlags
+                            val gf = if (isPlainRsc) BinaryUtils.i32le(hdr, 12) else c.graphicsFlags
+                            node.children += FlatNode(
+                                kind = 2,
+                                name = c.name,
+                                rawKeepSourceFile = modifiedFile,
+                                rawKeepSourceOffset = 0L,
+                                rawKeepLength = fileLen.toInt(),
+                                fileSize = minOf(0xFFFFFFL, fileLen).toInt(),
+                                systemFlags = sf,
+                                graphicsFlags = gf
+                            )
+                        } else if (modifiedBytes == null) {
                             val offset = c.offsetBlocks.toLong() * 512L
                             var sz = c.fileSize
                             if (sz == 0xFFFFFF) {
@@ -881,7 +1164,19 @@ object Rpf7Engine {
                 }
                 writePos = targetPos
             }
-            if (node.rawKeepSourceOffset >= 0L) {
+            if (node.rawKeepSourceFile != null) {
+                FileInputStream(node.rawKeepSourceFile).use { fis ->
+                    val buf = ByteArray(262144)
+                    var left = node.rawKeepLength.toLong()
+                    while (left > 0L) {
+                        val r = fis.read(buf, 0, minOf(buf.size.toLong(), left).toInt())
+                        if (r <= 0) break
+                        out.write(buf, 0, r)
+                        left -= r
+                    }
+                }
+                writePos += node.rawKeepLength.toLong()
+            } else if (node.rawKeepSourceOffset >= 0L) {
                 layer.archive.source.copySliceTo(node.rawKeepSourceOffset, node.rawKeepLength.toLong(), out)
                 writePos += node.rawKeepLength.toLong()
             } else {

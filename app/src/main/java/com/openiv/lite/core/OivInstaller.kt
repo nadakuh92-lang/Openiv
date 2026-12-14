@@ -325,14 +325,36 @@ object OivInstaller {
                     val parts = dst.split('/').filter { it.isNotEmpty() }
                     if (parts.isEmpty()) continue
                     val fn = parts.last()
-                    val b = zip.getInputStream(ze).use { it.readBytes() }
                     val dir = ensureDir(layer.archive.root, parts.dropLast(1))
                     dir.children.removeAll { it.name.equals(fn, ignoreCase = true) }
-                    val finalData = maybeDecryptRpfBytes(fn, b, keyStore, log)
-                    val newEntry = Rpf7Engine.entryFromBytes(fn, finalData)
-                    dir.children += newEntry
-                    layer.modified[newEntry] = finalData
-                    log("✔ <add> $dst (%,d byte)".format(finalData.size))
+
+                    val useStreaming = fn.endsWith(".rpf", ignoreCase = true) ||
+                        fn.endsWith(".awc", ignoreCase = true) ||
+                        ze.size > 4L * 1024L * 1024L ||
+                        ze.size < 0L
+
+                    if (useStreaming) {
+                        val stageTmp = File.createTempFile("oiv_add_", "_${fn.replace('/', '_')}")
+                        log("⏳ Mengekstrak $dst (%.1f MB)...".format((ze.size.coerceAtLeast(0L)) / 1048576.0))
+                        copyZipEntryToFile(zip, ze, stageTmp)
+                        val decResult = maybeDecryptRpfFile(stageTmp, fn, keyStore, log)
+                        val finalFile = decResult.first
+                        if (decResult.second) {
+                            stageTmp.delete()
+                        }
+                        layer.tempFiles += finalFile
+                        val newEntry = Rpf7Engine.entryFromFile(fn, finalFile)
+                        dir.children += newEntry
+                        layer.modifiedFiles[newEntry] = finalFile
+                        log("✔ <add> $dst (%.1f MB)".format(finalFile.length() / 1048576.0))
+                    } else {
+                        val b = zip.getInputStream(ze).use { it.readBytes() }
+                        val finalData = maybeDecryptRpfBytes(fn, b, keyStore, log)
+                        val newEntry = Rpf7Engine.entryFromBytes(fn, finalData)
+                        dir.children += newEntry
+                        layer.modified[newEntry] = finalData
+                        log("✔ <add> $dst (%,d byte)".format(finalData.size))
+                    }
                 }
                 "delete" -> {
                     val p = op.textContent.trim()
@@ -340,6 +362,7 @@ object OivInstaller {
                     if (parent != null && entry != null) {
                         parent.children.remove(entry)
                         layer.modified.remove(entry)
+                        layer.modifiedFiles.remove(entry)
                         log("✔ <delete> $p")
                     }
                 }
@@ -390,23 +413,47 @@ object OivInstaller {
                             continue
                         }
                         log("✨ Membuat RPF baru (createIfNotExist): $p")
+                        val nestedOutTmp = File.createTempFile("oiv_nest_new_", ".rpf")
                         val nestedLayer = RpfLayer(Rpf7Engine.createEmpty(name))
-                        runOps(nestedLayer, op, zip, keyStore, log)
-                        val rebuilt = Rpf7Engine.rebuildToBytes(nestedLayer, keyStore)
+                        try {
+                            runOps(nestedLayer, op, zip, keyStore, log)
+                            Rpf7Engine.rebuildToFile(nestedLayer, nestedOutTmp, keyStore)
+                        } catch (t: Throwable) {
+                            nestedOutTmp.delete()
+                            throw t
+                        } finally {
+                            nestedLayer.cleanupTempFiles()
+                        }
+                        layer.tempFiles += nestedOutTmp
                         val dir = ensureDir(layer.archive.root, parts.dropLast(1))
                         dir.children.removeAll { it.name.equals(name, ignoreCase = true) }
-                        val newEntry = Rpf7Engine.entryFromBytes(name, rebuilt)
+                        val newEntry = Rpf7Engine.entryFromFile(name, nestedOutTmp)
                         dir.children += newEntry
-                        layer.modified[newEntry] = rebuilt
+                        layer.modifiedFiles[newEntry] = nestedOutTmp
                         log("✔ Dibuat: $p")
                     } else {
                         log("📦 Membuka RPF bersarang: $p")
-                        val nestedBytes = Rpf7Engine.readEntryBytes(layer, entry, keyStore)
-                        val nestedArch = Rpf7Engine.parseRpf(MemoryByteSource(nestedBytes), name, keyStore)
-                        val nestedLayer = RpfLayer(nestedArch)
-                        runOps(nestedLayer, op, zip, keyStore, log)
-                        layer.modified[entry] = Rpf7Engine.rebuildToBytes(nestedLayer, keyStore)
-                        log("✔ Dikemas: $p")
+                        val nestedInTmp = File.createTempFile("oiv_nest_in_", ".rpf")
+                        val nestedOutTmp = File.createTempFile("oiv_nest_out_", ".rpf")
+                        try {
+                            Rpf7Engine.extractEntryToFile(layer, entry, nestedInTmp, keyStore)
+                            val nestedArch = Rpf7Engine.parseRpf(FileByteSource(nestedInTmp), name, keyStore)
+                            val nestedLayer = RpfLayer(nestedArch, fileHandle = nestedInTmp)
+                            try {
+                                runOps(nestedLayer, op, zip, keyStore, log)
+                                Rpf7Engine.rebuildToFile(nestedLayer, nestedOutTmp, keyStore)
+                            } finally {
+                                nestedLayer.cleanupTempFiles()
+                            }
+                            layer.tempFiles += nestedOutTmp
+                            layer.modifiedFiles[entry] = nestedOutTmp
+                            log("✔ Dikemas: $p")
+                        } catch (t: Throwable) {
+                            nestedOutTmp.delete()
+                            throw t
+                        } finally {
+                            nestedInTmp.delete()
+                        }
                     }
                 }
             }
@@ -583,10 +630,14 @@ object OivInstaller {
                     if (made) {
                         log("✨ Membuat RPF baru: $tail")
                         val layer = RpfLayer(Rpf7Engine.createEmpty(target.name))
-                        runOps(layer, task.element, zip, keyStore, log)
-                        log("⏳ Membangun RPF...")
-                        DeviceStorage.atomicWriteFile(target) { tmp ->
-                            Rpf7Engine.rebuildToFile(layer, tmp, keyStore)
+                        try {
+                            runOps(layer, task.element, zip, keyStore, log)
+                            log("⏳ Membangun RPF...")
+                            DeviceStorage.atomicWriteFile(target) { tmp ->
+                                Rpf7Engine.rebuildToFile(layer, tmp, keyStore)
+                            }
+                        } finally {
+                            layer.cleanupTempFiles()
                         }
                         log("✅ Dibuat: $tail")
                         ok++
@@ -597,22 +648,26 @@ object OivInstaller {
                             log("🔓 Mendekripsi arsip (${arch.encryption.label})...")
                         }
                         val layer = RpfLayer(arch, fileHandle = target)
-                        runOps(layer, task.element, zip, keyStore, log)
-                        log("⏳ Membangun ulang RPF...")
-                        val bak = File(target.parentFile, "${target.name}.bak")
-                        if (DeviceStorage.copyBackupOnce(target, bak)) {
-                            log("💾 Backup: ${bak.name}")
-                        } else {
-                            log("💾 Backup sudah ada, dipertahankan: ${bak.name}")
-                        }
-                        DeviceStorage.atomicWriteFile(target) { tmp ->
-                            Rpf7Engine.rebuildToFile(layer, tmp, keyStore)
+                        try {
+                            runOps(layer, task.element, zip, keyStore, log)
+                            log("⏳ Membangun ulang RPF...")
+                            val bak = File(target.parentFile, "${target.name}.bak")
+                            if (DeviceStorage.copyBackupOnce(target, bak)) {
+                                log("💾 Backup: ${bak.name}")
+                            } else {
+                                log("💾 Backup sudah ada, dipertahankan: ${bak.name}")
+                            }
+                            DeviceStorage.atomicWriteFile(target) { tmp ->
+                                Rpf7Engine.rebuildToFile(layer, tmp, keyStore)
+                            }
+                        } finally {
+                            layer.cleanupTempFiles()
                         }
                         log("✅ Terinstal: $tail")
                         ok++
                     }
-                } catch (e: Exception) {
-                    log("❌ $rel: ${e.message}")
+                } catch (t: Throwable) {
+                    log("❌ $rel: ${t.message ?: t.javaClass.simpleName}")
                 }
             }
 
@@ -628,10 +683,10 @@ object OivInstaller {
                 if (!tail.equals(dstClean, ignoreCase = true)) {
                     log("🔁 Path disesuaikan: $dstClean → $tail")
                 }
-                val stageTmp = File.createTempFile("oiv_stage_", "_" + target.name.replace('/', '_'), pkg.oivFile.parentFile)
+                val stageTmp = File.createTempFile("oiv_stage_", "_" + target.name.replace('/', '_'))
                 var decResult: Pair<File, Boolean>? = null
                 try {
-                    log("⏳ Mengekstrak $tail (%.1f MB)...".format(ze.size / 1048576.0))
+                    log("⏳ Mengekstrak $tail (%.1f MB)...".format((ze.size.coerceAtLeast(0L)) / 1048576.0))
                     copyZipEntryToFile(zip, ze, stageTmp)
                     decResult = maybeDecryptRpfFile(stageTmp, target.name, keyStore, log)
                     val outFile = decResult.first
@@ -644,8 +699,8 @@ object OivInstaller {
                     DeviceStorage.atomicWriteFromFile(target, outFile)
                     log("✅ Ditulis: $tail (%.1f MB)".format(outFile.length() / 1048576.0))
                     ok++
-                } catch (e: Exception) {
-                    log("❌ $dstClean: ${e.message}")
+                } catch (t: Throwable) {
+                    log("❌ $dstClean: ${t.message ?: t.javaClass.simpleName}")
                 } finally {
                     if (decResult != null && decResult.second) decResult.first.delete()
                     stageTmp.delete()

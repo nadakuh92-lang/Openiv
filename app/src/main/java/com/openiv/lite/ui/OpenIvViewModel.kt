@@ -1466,9 +1466,10 @@ class OpenIvViewModel(application: Application) : AndroidViewModel(application) 
                     val targetFile = direct ?: copiedTarget!!
                     val outRpfTmp = File.createTempFile("oiv_rebuilt_", ".rpf", workDir)
                     val outZipTmp = File.createTempFile("oiv_rebuilt_zip_", ".zip", workDir)
+                    var layer: RpfLayer? = null
                     try {
                         val arch = Rpf7Engine.parseRpf(FileByteSource(targetFile), name, keyStore)
-                        val layer = RpfLayer(arch, fileHandle = targetFile)
+                        layer = RpfLayer(arch, fileHandle = targetFile)
                         ZipFile(pkg.oivFile).use { zip ->
                             OivInstaller.runOps(layer, task.element, zip, keyStore) { line ->
                                 _uiState.update { st -> st.copy(oivLog = st.oivLog + "\n" + line) }
@@ -1487,6 +1488,7 @@ class OpenIvViewModel(application: Application) : AndroidViewModel(application) 
                         val outName = name.replace(Regex("\\.rpf$", RegexOption.IGNORE_CASE), "") + "_oiv.zip"
                         DeviceStorage.saveExportFile(app, outName, outZipTmp)
                     } finally {
+                        layer?.cleanupTempFiles()
                         copiedTarget?.delete()
                         outRpfTmp.delete()
                         outZipTmp.delete()
@@ -1515,8 +1517,8 @@ class OpenIvViewModel(application: Application) : AndroidViewModel(application) 
                     val workDir = oivWorkDir()
                     val outRpfTmp = File.createTempFile("oiv_new_", ".rpf", workDir)
                     val outZipTmp = File.createTempFile("oiv_new_zip_", ".zip", workDir)
+                    val layer = RpfLayer(Rpf7Engine.createEmpty(rn))
                     try {
-                        val layer = RpfLayer(Rpf7Engine.createEmpty(rn))
                         ZipFile(pkg.oivFile).use { zip ->
                             OivInstaller.runOps(layer, task.element, zip, keyStore) { line ->
                                 _uiState.update { st -> st.copy(oivLog = st.oivLog + "\n" + line) }
@@ -1534,6 +1536,7 @@ class OpenIvViewModel(application: Application) : AndroidViewModel(application) 
                         val outName = rn.replace(Regex("\\.rpf$", RegexOption.IGNORE_CASE), "") + "_baru.zip"
                         DeviceStorage.saveExportFile(app, outName, outZipTmp)
                     } finally {
+                        layer.cleanupTempFiles()
                         outRpfTmp.delete()
                         outZipTmp.delete()
                     }
@@ -1555,12 +1558,26 @@ class OpenIvViewModel(application: Application) : AndroidViewModel(application) 
         val pkg = _uiState.value.oivPackage ?: return
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true, oivLog = "▶ Memulai instalasi ke ${gameRoot.absolutePath}...") }
-            withContext(Dispatchers.IO) {
-                OivInstaller.installToGameFolder(pkg, gameRoot, keyStore) { line ->
-                    _uiState.update { st -> st.copy(oivLog = st.oivLog + "\n" + line) }
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    OivInstaller.installToGameFolder(pkg, gameRoot, keyStore) { line ->
+                        _uiState.update { st -> st.copy(oivLog = st.oivLog + "\n" + line) }
+                    }
                 }
             }
-            _uiState.update { it.copy(isBusy = false, statusMessage = "Instalasi ke folder game selesai.") }
+            _uiState.update { st ->
+                st.copy(
+                    isBusy = false,
+                    statusMessage = res.fold(
+                        onSuccess = { "Instalasi ke folder game selesai." },
+                        onFailure = { e -> "❌ Instalasi gagal: ${e.message ?: e.javaClass.simpleName}" }
+                    ),
+                    oivLog = res.fold(
+                        onSuccess = { st.oivLog },
+                        onFailure = { e -> st.oivLog + "\n❌ Gagal: ${e.message ?: e.javaClass.simpleName}" }
+                    )
+                )
+            }
         }
     }
 
