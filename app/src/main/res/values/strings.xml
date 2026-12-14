@@ -3,6 +3,7 @@
     <string name="app_name">OpenIV Lite</string>
     <string name="tab_rpf_explorer">RPF Explorer</string>
     <string name="tab_oiv_installer">OIV Installer</string>
+    <string name="tab_dlc_backup">DLC &amp; Backup</string>
     <string name="mode_edit">Mode Edit</string>
     <string name="status_ready">Siap. Buka atau buat .RPF, buka .YTD, atau jalankan paket .OIV.</string>
     <string name="action_open_rpf">Buka .RPF</string>

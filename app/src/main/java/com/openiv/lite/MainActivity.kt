@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.InstallMobile
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -68,6 +69,7 @@ import com.openiv.lite.ui.components.PermissionBanner
 import com.openiv.lite.ui.screens.AwcEditorDialog
 import com.openiv.lite.ui.screens.BinaryInspectorDialog
 import com.openiv.lite.ui.screens.DdsViewerDialog
+import com.openiv.lite.ui.screens.DlcBackupManagerScreen
 import com.openiv.lite.ui.screens.GxtEditorDialog
 import com.openiv.lite.ui.screens.KeyManagerDialog
 import com.openiv.lite.ui.screens.OivInstallerScreen
@@ -172,6 +174,9 @@ fun OpenIvRoot(
     val scanExeLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let { viewModel.scanExecutableUri(it) }
     }
+    val replaceGameConfigLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let { viewModel.replaceGameConfigUri(it) }
+    }
 
     val legacyPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -265,6 +270,13 @@ fun OpenIvRoot(
                             label = { Text("OIV Installer") },
                             modifier = Modifier.testTag("nav_oiv_tab")
                         )
+                        NavigationBarItem(
+                            selected = state.activeTab == AppTab.MANAGER,
+                            onClick = { viewModel.setTab(AppTab.MANAGER) },
+                            icon = { Icon(Icons.Filled.Tune, contentDescription = null) },
+                            label = { Text("DLC & Backup") },
+                            modifier = Modifier.testTag("nav_manager_tab")
+                        )
                     }
                 }
             }
@@ -287,6 +299,12 @@ fun OpenIvRoot(
                             onClick = { viewModel.setTab(AppTab.OIV) },
                             icon = { Icon(Icons.Filled.InstallMobile, contentDescription = null) },
                             label = { Text("OIV") }
+                        )
+                        NavigationRailItem(
+                            selected = state.activeTab == AppTab.MANAGER,
+                            onClick = { viewModel.setTab(AppTab.MANAGER) },
+                            icon = { Icon(Icons.Filled.Tune, contentDescription = null) },
+                            label = { Text("DLC") }
                         )
                     }
                 }
@@ -381,6 +399,27 @@ fun OpenIvRoot(
                                     viewModel.setStatus("Aktifkan izin akses semua file terlebih dahulu untuk instal otomatis ke folder game.")
                                 }
                             },
+                            modifier = Modifier.weight(1f)
+                        )
+                        AppTab.MANAGER -> DlcBackupManagerScreen(
+                            state = state,
+                            onPickGameFolder = {
+                                if (state.hasStorageAccess) {
+                                    viewModel.openFileBrowser(FileBrowserMode.MANAGER_GAME_DIR)
+                                } else {
+                                    viewModel.setStatus("Aktifkan izin akses semua file terlebih dahulu untuk mengelola DLC & backup.")
+                                }
+                            },
+                            onSelectCandidateFolder = { viewModel.loadGameWorkspace(it) },
+                            onRefreshWorkspace = { viewModel.refreshGameWorkspace() },
+                            onToggleDlc = { viewModel.toggleDlcItem(it) },
+                            onDisableAllMods = { viewModel.disableAllModDlcs() },
+                            onEnableAllDlcs = { viewModel.enableAllDlcs() },
+                            onSaveDlcList = { viewModel.saveDlcListChanges() },
+                            onReplaceGameConfig = { replaceGameConfigLauncher.launch(arrayOf("*/*")) },
+                            onRestoreBak = { viewModel.restoreBackupItem(it) },
+                            onRestoreAllBaks = { viewModel.restoreAllBackups() },
+                            onDeleteBak = { viewModel.deleteBackupItem(it) },
                             modifier = Modifier.weight(1f)
                         )
                     }

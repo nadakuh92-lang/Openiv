@@ -1,6 +1,7 @@
 package com.openiv.lite.ui
 
 import android.app.Application
+import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
@@ -9,11 +10,14 @@ import com.openiv.lite.OpenIvApp
 import com.openiv.lite.core.AwcCodec
 import com.openiv.lite.core.AwcDocument
 import com.openiv.lite.core.AwcStream
+import com.openiv.lite.core.BakBackupItem
 import com.openiv.lite.core.BinDocument
 import com.openiv.lite.core.BinaryUtils
 import com.openiv.lite.core.DdsDocument
+import com.openiv.lite.core.DlcEntryItem
 import com.openiv.lite.core.EntryKind
 import com.openiv.lite.core.FileByteSource
+import com.openiv.lite.core.GameModManager
 import com.openiv.lite.core.Gxt2Codec
 import com.openiv.lite.core.Gxt2Document
 import com.openiv.lite.core.MemoryByteSource
@@ -50,9 +54,9 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 
-enum class AppTab { RPF, OIV }
+enum class AppTab { RPF, OIV, MANAGER }
 
-enum class FileBrowserMode { RPF, YTD, GAME_DIR }
+enum class FileBrowserMode { RPF, YTD, GAME_DIR, MANAGER_GAME_DIR }
 
 data class TextEditorState(
     val name: String,
@@ -122,6 +126,13 @@ data class OpenIvUiState(
     val fileBrowserItems: List<File> = emptyList(),
     val oivPackage: OivPackage? = null,
     val oivLog: String = "Log instalasi: siap.",
+    val managerGameRoot: File? = null,
+    val managerUpdateRpf: File? = null,
+    val candidateGameFolders: List<File> = emptyList(),
+    val dlcItems: List<DlcEntryItem> = emptyList(),
+    val dlcListDirty: Boolean = false,
+    val dlcListError: String? = null,
+    val bakBackups: List<BakBackupItem> = emptyList(),
     val textEditor: TextEditorState? = null,
     val ytdViewer: YtdViewerState? = null,
     val ddsViewer: DdsViewerState? = null,
@@ -141,18 +152,27 @@ class OpenIvViewModel(application: Application) : AndroidViewModel(application) 
     )
     val uiState: StateFlow<OpenIvUiState> = _uiState.asStateFlow()
 
+    private val prefs = application.getSharedPreferences("openiv_prefs", Context.MODE_PRIVATE)
     private val rpfStack = mutableListOf<RpfLayer>()
     private var pendingReplaceEntry: RpfEntry? = null
     private var pendingYtdReplaceIndex: Int = -1
     private var pendingAwcReplaceStream: AwcStream? = null
     private var pendingOivTask: OivArchiveTask? = null
 
+    init {
+        refreshManagerCandidatesAndSaved()
+    }
+
     fun refreshPermissions() {
         _uiState.update { it.copy(hasStorageAccess = DeviceStorage.hasStorageAccess(app)) }
+        refreshManagerCandidatesAndSaved()
     }
 
     fun setTab(tab: AppTab) {
         _uiState.update { it.copy(activeTab = tab) }
+        if (tab == AppTab.MANAGER) {
+            refreshManagerCandidatesAndSaved()
+        }
     }
 
     fun setEditMode(enabled: Boolean) {
@@ -219,14 +239,20 @@ class OpenIvViewModel(application: Application) : AndroidViewModel(application) 
         when (mode) {
             FileBrowserMode.RPF -> openRpfFromFile(file)
             FileBrowserMode.YTD -> openStandaloneResourceFile(file)
-            FileBrowserMode.GAME_DIR -> Unit
+            FileBrowserMode.GAME_DIR, FileBrowserMode.MANAGER_GAME_DIR -> Unit
         }
     }
 
     fun confirmGameFolderSelection() {
+        val mode = _uiState.value.fileBrowserMode
         val dir = _uiState.value.fileBrowserPath
         closeFileBrowser()
-        installOivToFolder(dir)
+        saveLastGameDir(dir)
+        if (mode == FileBrowserMode.MANAGER_GAME_DIR) {
+            loadGameWorkspace(dir)
+        } else {
+            installOivToFolder(dir)
+        }
     }
 
     /* ---------- Key Management ---------- */
@@ -1581,6 +1607,240 @@ class OpenIvViewModel(application: Application) : AndroidViewModel(application) 
                         onSuccess = { st.oivLog },
                         onFailure = { e -> appendOivLog(st.oivLog, "❌ Gagal: ${e.message ?: e.javaClass.simpleName}") }
                     )
+                )
+            }
+        }
+    }
+
+    /* ---------- DLC & Backup (.bak) Manager ---------- */
+
+    private fun saveLastGameDir(dir: File) {
+        prefs.edit().putString("last_game_dir", dir.absolutePath).apply()
+        _uiState.update { it.copy(fileBrowserPath = dir) }
+    }
+
+    private fun refreshManagerCandidatesAndSaved() {
+        if (!DeviceStorage.hasStorageAccess(app)) return
+        viewModelScope.launch {
+            val candidates = withContext(Dispatchers.IO) {
+                GameModManager.detectCandidateGameFolders()
+            }
+            _uiState.update { it.copy(candidateGameFolders = candidates) }
+            if (_uiState.value.managerGameRoot == null) {
+                val savedPath = prefs.getString("last_game_dir", null)
+                val savedDir = savedPath?.let { File(it) }?.takeIf { it.isDirectory }
+                val target = savedDir ?: candidates.firstOrNull()
+                if (target != null && _uiState.value.activeTab == AppTab.MANAGER) {
+                    loadGameWorkspace(target)
+                }
+            }
+        }
+    }
+
+    fun loadGameWorkspace(gameRoot: File) {
+        saveLastGameDir(gameRoot)
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isBusy = true,
+                    managerGameRoot = gameRoot,
+                    statusMessage = "Memindai dlclist.xml & file .bak di ${gameRoot.name}..."
+                )
+            }
+            val scan = withContext(Dispatchers.IO) {
+                GameModManager.scanWorkspace(gameRoot, keyStore)
+            }
+            _uiState.update {
+                it.copy(
+                    isBusy = false,
+                    managerGameRoot = scan.gameRoot,
+                    managerUpdateRpf = scan.updateRpfFile,
+                    dlcItems = scan.dlclistItems,
+                    dlcListDirty = false,
+                    dlcListError = scan.dlcListError,
+                    bakBackups = scan.bakBackups,
+                    statusMessage = if (scan.dlcListError != null) {
+                        "⚠️ ${scan.dlcListError} • ${scan.bakBackups.size} file .bak ditemukan"
+                    } else {
+                        "Siap: ${scan.dlclistItems.count { d -> d.enabled }}/${scan.dlclistItems.size} DLC aktif • ${scan.bakBackups.size} backup .bak"
+                    }
+                )
+            }
+        }
+    }
+
+    fun refreshGameWorkspace() {
+        val root = _uiState.value.managerGameRoot ?: return
+        loadGameWorkspace(root)
+    }
+
+    fun toggleDlcItem(path: String) {
+        _uiState.update { st ->
+            val updated = st.dlcItems.map { item ->
+                if (item.path.equals(path, ignoreCase = true)) item.copy(enabled = !item.enabled) else item
+            }
+            st.copy(dlcItems = updated, dlcListDirty = true)
+        }
+    }
+
+    fun disableAllModDlcs() {
+        _uiState.update { st ->
+            val updated = st.dlcItems.map { item ->
+                if (!item.isVanilla && item.enabled) item.copy(enabled = false) else item
+            }
+            st.copy(dlcItems = updated, dlcListDirty = true)
+        }
+        setStatus("Semua DLC mod dinonaktifkan di daftar (tekan Simpan dlclist.xml untuk menerapkan).")
+    }
+
+    fun enableAllDlcs() {
+        _uiState.update { st ->
+            val updated = st.dlcItems.map { item ->
+                if (!item.enabled) item.copy(enabled = true) else item
+            }
+            st.copy(dlcItems = updated, dlcListDirty = true)
+        }
+        setStatus("Semua DLC diaktifkan di daftar (tekan Simpan dlclist.xml untuk menerapkan).")
+    }
+
+    fun saveDlcListChanges() {
+        val st = _uiState.value
+        val updateRpf = st.managerUpdateRpf ?: return
+        val items = st.dlcItems
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, statusMessage = "Menyimpan perubahan dlclist.xml ke ${updateRpf.name}...") }
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    GameModManager.saveDlcListToUpdateRpf(updateRpf, items, keyStore)
+                    GameModManager.scanBakFiles(st.managerGameRoot ?: updateRpf.parentFile!!)
+                }
+            }
+            res.onSuccess { baks ->
+                _uiState.update {
+                    it.copy(
+                        isBusy = false,
+                        dlcListDirty = false,
+                        bakBackups = baks,
+                        statusMessage = "✅ dlclist.xml tersimpan (${items.count { d -> d.enabled }}/${items.size} DLC aktif)."
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(isBusy = false, statusMessage = "❌ Gagal menyimpan dlclist.xml: ${err.message}")
+                }
+            }
+        }
+    }
+
+    fun replaceGameConfigUri(uri: Uri) {
+        val st = _uiState.value
+        val updateRpf = st.managerUpdateRpf ?: return
+        val name = DeviceStorage.getFileName(app, uri)
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, statusMessage = "Memasang $name ke update.rpf...") }
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    val bytes = DeviceStorage.readUriBytes(app, uri)
+                    val txt = BinaryUtils.textOf(bytes).trimStart()
+                    require(txt.startsWith("<")) { "File yang dipilih bukan XML gameconfig.xml yang valid." }
+                    GameModManager.replaceGameConfigInUpdateRpf(updateRpf, bytes, keyStore)
+                    st.managerGameRoot?.let { GameModManager.scanWorkspace(it, keyStore) }
+                }
+            }
+            res.onSuccess { scan ->
+                _uiState.update { cur ->
+                    cur.copy(
+                        isBusy = false,
+                        bakBackups = scan?.bakBackups ?: cur.bakBackups,
+                        statusMessage = "✅ $name berhasil dipasang ke common/data/gameconfig.xml."
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(isBusy = false, statusMessage = "❌ Gagal pasang gameconfig.xml: ${err.message}")
+                }
+            }
+        }
+    }
+
+    fun restoreBackupItem(item: BakBackupItem) {
+        val root = _uiState.value.managerGameRoot ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, statusMessage = "Memulihkan ${item.relativePath} dari .bak...") }
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    GameModManager.restoreBackup(item)
+                    GameModManager.scanWorkspace(root, keyStore)
+                }
+            }
+            res.onSuccess { scan ->
+                _uiState.update {
+                    it.copy(
+                        isBusy = false,
+                        managerUpdateRpf = scan.updateRpfFile,
+                        dlcItems = scan.dlclistItems,
+                        dlcListDirty = false,
+                        dlcListError = scan.dlcListError,
+                        bakBackups = scan.bakBackups,
+                        statusMessage = "✅ Dipulihkan: ${item.relativePath}"
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(isBusy = false, statusMessage = "❌ Gagal restore ${item.relativePath}: ${err.message}")
+                }
+            }
+        }
+    }
+
+    fun restoreAllBackups() {
+        val root = _uiState.value.managerGameRoot ?: return
+        val backups = _uiState.value.bakBackups
+        if (backups.isEmpty()) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, statusMessage = "Memulihkan ${backups.size} file dari backup .bak...") }
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    var ok = 0
+                    for (item in backups) {
+                        _uiState.update { it.copy(statusMessage = "Restore (${ok + 1}/${backups.size}): ${item.relativePath}...") }
+                        GameModManager.restoreBackup(item)
+                        ok++
+                    }
+                    ok to GameModManager.scanWorkspace(root, keyStore)
+                }
+            }
+            res.onSuccess { (ok, scan) ->
+                _uiState.update {
+                    it.copy(
+                        isBusy = false,
+                        managerUpdateRpf = scan.updateRpfFile,
+                        dlcItems = scan.dlclistItems,
+                        dlcListDirty = false,
+                        dlcListError = scan.dlcListError,
+                        bakBackups = scan.bakBackups,
+                        statusMessage = "✅ $ok file berhasil dipulihkan dari backup .bak."
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(isBusy = false, statusMessage = "❌ Gagal restore semua backup: ${err.message}")
+                }
+            }
+        }
+    }
+
+    fun deleteBackupItem(item: BakBackupItem) {
+        val root = _uiState.value.managerGameRoot ?: return
+        viewModelScope.launch {
+            val baks = withContext(Dispatchers.IO) {
+                GameModManager.deleteBackupFile(item)
+                GameModManager.scanBakFiles(root)
+            }
+            _uiState.update {
+                it.copy(
+                    bakBackups = baks,
+                    statusMessage = "🗑️ Backup ${item.bakFile.name} dihapus."
                 )
             }
         }
