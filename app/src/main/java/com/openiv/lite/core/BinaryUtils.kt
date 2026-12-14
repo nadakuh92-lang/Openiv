@@ -175,27 +175,83 @@ object BinaryUtils {
         return baos.toByteArray()
     }
 
-    fun inflateRawOrPlain(u: ByteArray): ByteArray {
-        if (u.isEmpty()) return u
-        if (u[0] == 0x3C.toByte() ||
-            (u.size >= 2 && u[0] == 0xEF.toByte() && u[1] == 0xBB.toByte()) ||
-            (u.size >= 2 && u[0] == 0xFF.toByte() && u[1] == 0xFE.toByte())
-        ) {
-            return u
+    fun looksLikePlainText(u: ByteArray, expectedSize: Int = -1): Boolean {
+        if (u.isEmpty()) return true
+        // UTF-16LE / UTF-16BE BOM
+        if (u.size >= 2 && ((u[0] == 0xFF.toByte() && u[1] == 0xFE.toByte()) ||
+                (u[0] == 0xFE.toByte() && u[1] == 0xFF.toByte()))) {
+            return true
         }
-        val hasZlibHeader = u.size > 2 && u[0] == 0x78.toByte() &&
-            (u[1] == 0x01.toByte() || u[1] == 0x5E.toByte() || u[1] == 0x9C.toByte() || u[1] == 0xDA.toByte())
-        val start = if (hasZlibHeader) 2 else 0
+        var idx = 0
+        if (u.size >= 3 && u[0] == 0xEF.toByte() && u[1] == 0xBB.toByte() && u[2] == 0xBF.toByte()) {
+            idx = 3
+        }
+        val checkLen = minOf(u.size, 512)
+        for (i in idx until checkLen) {
+            val v = u[i].toInt() and 0xFF
+            if (v == 0 || (v < 32 && v != 9 && v != 10 && v != 13)) return false
+        }
+        while (idx < checkLen) {
+            val v = u[idx].toInt() and 0xFF
+            if (v == 32 || v == 9 || v == 10 || v == 13) idx++ else break
+        }
+        if (idx < checkLen && u[idx] == 0x3C.toByte()) {
+            // XML / tag: pastikan byte berikutnya karakter tag yang valid
+            if (idx + 1 < checkLen) {
+                val nxt = u[idx + 1].toInt() and 0xFF
+                if (nxt in 'a'.code..'z'.code || nxt in 'A'.code..'Z'.code || nxt == '?'.code || nxt == '!'.code) {
+                    return true
+                }
+            }
+        }
+        return expectedSize > 0 && u.size == expectedSize
+    }
+
+    private fun tryRawInflate(u: ByteArray, start: Int, expectedUncompressedSize: Int): ByteArray? {
+        if (start >= u.size) return null
         val inflater = Inflater(true)
         return try {
-            InflaterInputStream(ByteArrayInputStream(u, start, u.size - start), inflater).use {
-                it.readBytes()
+            inflater.setInput(u, start, u.size - start)
+            val baos = ByteArrayOutputStream(if (expectedUncompressedSize > 0) expectedUncompressedSize else u.size * 2)
+            val buf = ByteArray(16384)
+            while (!inflater.finished()) {
+                val n = inflater.inflate(buf)
+                if (n > 0) {
+                    baos.write(buf, 0, n)
+                    if (expectedUncompressedSize > 0 && baos.size() > expectedUncompressedSize + 65536) {
+                        return null
+                    }
+                } else {
+                    if (inflater.needsInput() || inflater.needsDictionary()) break
+                }
             }
-        } catch (e: Exception) {
-            throw IllegalStateException("Data tidak bisa didekompresi (mungkin terenkripsi atau kunci salah).", e)
+            if (inflater.finished() || (expectedUncompressedSize > 0 && baos.size() == expectedUncompressedSize)) {
+                baos.toByteArray()
+            } else {
+                null
+            }
+        } catch (_: Exception) {
+            null
         } finally {
             inflater.end()
         }
+    }
+
+    fun tryInflateRawOrPlain(u: ByteArray, expectedUncompressedSize: Int = -1): ByteArray? {
+        if (u.isEmpty()) return u
+        if (looksLikePlainText(u, expectedUncompressedSize)) return u
+        val hasZlibHeader = u.size > 2 && u[0] == 0x78.toByte() &&
+            (u[1] == 0x01.toByte() || u[1] == 0x5E.toByte() || u[1] == 0x9C.toByte() || u[1] == 0xDA.toByte())
+        if (hasZlibHeader) {
+            tryRawInflate(u, 2, expectedUncompressedSize)?.let { return it }
+        }
+        tryRawInflate(u, 0, expectedUncompressedSize)?.let { return it }
+        return null
+    }
+
+    fun inflateRawOrPlain(u: ByteArray, expectedUncompressedSize: Int = -1): ByteArray {
+        return tryInflateRawOrPlain(u, expectedUncompressedSize)
+            ?: throw IllegalStateException("Data tidak bisa didekompresi (mungkin terenkripsi atau kunci salah).")
     }
 
     fun zipBuild(items: List<ZipItem>): ByteArray {

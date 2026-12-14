@@ -267,21 +267,7 @@ object Rpf7Engine {
         val src = layer.archive.source
         return when (entry) {
             is RpfEntry.Directory -> ByteArray(0)
-            is RpfEntry.Binary -> {
-                val offset = entry.offsetBlocks.toLong() * 512L
-                val rawLen = if (entry.compressedSize > 0) entry.compressedSize else entry.uncompressedSize
-                var raw = src.readSlice(offset, rawLen)
-                if (entry.isEncrypted) {
-                    raw = decryptEntryBytes(
-                        raw = raw,
-                        entryName = entry.name,
-                        uncompressedSize = entry.uncompressedSize.toLong(),
-                        archiveEncryption = layer.archive.encryption,
-                        keyStore = keyStore
-                    )
-                }
-                if (entry.compressedSize > 0) BinaryUtils.inflateRawOrPlain(raw) else raw
-            }
+            is RpfEntry.Binary -> readBinaryEntryBytes(layer, entry, keyStore)
             is RpfEntry.Resource -> {
                 val offset = entry.offsetBlocks.toLong() * 512L
                 var sz = entry.fileSize
@@ -297,6 +283,150 @@ object Rpf7Engine {
                 src.readSlice(offset, sz)
             }
         }
+    }
+
+    private fun readBinaryEntryBytes(
+        layer: RpfLayer,
+        entry: RpfEntry.Binary,
+        keyStore: KeyStoreManager?
+    ): ByteArray {
+        val src = layer.archive.source
+        val offset = entry.offsetBlocks.toLong() * 512L
+        val rawLen = if (entry.compressedSize > 0) entry.compressedSize else entry.uncompressedSize
+        val raw = src.readSlice(offset, rawLen)
+        val archEnc = layer.archive.encryption
+
+        if (entry.compressedSize > 0) {
+            val candidates = buildDecryptCandidates(
+                raw = raw,
+                entryName = entry.name,
+                uncompressedSize = entry.uncompressedSize.toLong(),
+                compressedSize = entry.compressedSize.toLong(),
+                isEncrypted = entry.isEncrypted,
+                archiveEncryption = archEnc,
+                keyStore = keyStore
+            )
+            for (cand in candidates) {
+                BinaryUtils.tryInflateRawOrPlain(cand, entry.uncompressedSize)?.let { return it }
+            }
+            if (entry.isEncrypted) {
+                if (archEnc == RpfEncryption.AES && keyStore?.aesKey == null) {
+                    throw RpfEncryptionException(
+                        RpfEncryption.AES,
+                        "'${entry.name}' terenkripsi AES. Impor Kunci AES di menu Kunci AES/NG."
+                    )
+                }
+                if (archEnc == RpfEncryption.NG && keyStore?.ngKeySet == null) {
+                    throw RpfEncryptionException(
+                        RpfEncryption.NG,
+                        "'${entry.name}' terenkripsi NG. Impor Kunci & Tabel NG di menu Kunci AES/NG."
+                    )
+                }
+                if ((archEnc == RpfEncryption.OPEN || archEnc == RpfEncryption.NONE) &&
+                    keyStore?.aesKey == null && keyStore?.ngKeySet == null
+                ) {
+                    throw RpfEncryptionException(
+                        RpfEncryption.NG,
+                        "'${entry.name}' terenkripsi. Muat kunci AES atau NG di menu Kunci AES/NG."
+                    )
+                }
+            }
+            throw IllegalStateException(
+                "Entri '${entry.name}' (${archEnc.label}, enc=${entry.isEncrypted}, comp=${entry.compressedSize}, uncomp=${entry.uncompressedSize}) tidak bisa didekompresi/didekripsi."
+            )
+        }
+
+        if (!entry.isEncrypted) return raw
+
+        if (archEnc == RpfEncryption.OPEN || archEnc == RpfEncryption.NONE) {
+            val candidates = buildDecryptCandidates(
+                raw = raw,
+                entryName = entry.name,
+                uncompressedSize = entry.uncompressedSize.toLong(),
+                compressedSize = 0L,
+                isEncrypted = true,
+                archiveEncryption = archEnc,
+                keyStore = keyStore
+            )
+            if (entry.name.endsWith(".rpf", ignoreCase = true)) {
+                candidates.firstOrNull { it.size >= 16 && BinaryUtils.i32le(it, 0) == MAGIC_RPF7 }?.let { return it }
+            }
+            val lower = entry.name.lowercase()
+            if (lower.endsWith(".xml") || lower.endsWith(".meta") || lower.endsWith(".txt") ||
+                lower.endsWith(".dat") || lower.endsWith(".cfg") || lower.endsWith(".ini") ||
+                lower.endsWith(".json")
+            ) {
+                candidates.firstOrNull { BinaryUtils.looksLikePlainText(it, entry.uncompressedSize) }?.let { return it }
+            }
+        }
+
+        return decryptEntryBytes(
+            raw = raw,
+            entryName = entry.name,
+            uncompressedSize = entry.uncompressedSize.toLong(),
+            archiveEncryption = archEnc,
+            keyStore = keyStore
+        )
+    }
+
+    private fun buildDecryptCandidates(
+        raw: ByteArray,
+        entryName: String,
+        uncompressedSize: Long,
+        compressedSize: Long,
+        isEncrypted: Boolean,
+        archiveEncryption: RpfEncryption,
+        keyStore: KeyStoreManager?
+    ): List<ByteArray> {
+        val list = mutableListOf<ByteArray>()
+        val aesKey = keyStore?.aesKey
+        val ng = keyStore?.ngKeySet
+        val rounds = keyStore?.aesRounds ?: 16
+        val altRounds = if (rounds == 16) 1 else 16
+
+        fun addNg(len: Long) {
+            if (ng != null) {
+                list += NgCipher.decryptData(raw, ng.getKey(entryName, len), ng.tables)
+            }
+        }
+
+        fun addAes(r: Int) {
+            if (aesKey != null) {
+                list += AesCipher.decryptAesEcb(raw, aesKey, r)
+            }
+        }
+
+        if (!isEncrypted) {
+            list += raw
+            addNg(uncompressedSize)
+            addAes(rounds)
+            addAes(altRounds)
+            return list
+        }
+
+        when (archiveEncryption) {
+            RpfEncryption.NG -> {
+                addNg(uncompressedSize)
+                if (compressedSize > 0L && compressedSize != uncompressedSize) addNg(compressedSize)
+                list += raw
+                addAes(rounds)
+                addAes(altRounds)
+            }
+            RpfEncryption.AES -> {
+                addAes(rounds)
+                addAes(altRounds)
+                list += raw
+                addNg(uncompressedSize)
+            }
+            RpfEncryption.OPEN, RpfEncryption.NONE -> {
+                addNg(uncompressedSize)
+                addAes(rounds)
+                addAes(altRounds)
+                list += raw
+                if (compressedSize > 0L && compressedSize != uncompressedSize) addNg(compressedSize)
+            }
+        }
+        return list
     }
 
     private fun decryptEntryBytes(
@@ -323,12 +453,11 @@ object Rpf7Engine {
                 NgCipher.decryptData(raw, keyWords, ng.tables)
             }
             else -> {
-                // Coba AES jika tersedia, lalu NG jika tersedia
-                val aesKey = keyStore?.aesKey
                 val ng = keyStore?.ngKeySet
+                val aesKey = keyStore?.aesKey
                 when {
-                    aesKey != null -> AesCipher.decryptAesEcb(raw, aesKey, keyStore.aesRounds)
                     ng != null -> NgCipher.decryptData(raw, ng.getKey(entryName, uncompressedSize), ng.tables)
+                    aesKey != null -> AesCipher.decryptAesEcb(raw, aesKey, keyStore.aesRounds)
                     else -> throw RpfEncryptionException(
                         RpfEncryption.NG,
                         "'$entryName' terenkripsi. Muat kunci AES atau NG di menu Kunci AES/NG."
@@ -432,7 +561,7 @@ object Rpf7Engine {
         // binary
         val rawKeepSourceOffset: Long = -1L,
         val rawKeepLength: Int = 0,
-        val payloadBytes: ByteArray? = null,
+        var payloadBytes: ByteArray? = null,
         val storeOnly: Boolean = false,
         var compressedSize: Int = 0,
         var uncompressedSize: Int = 0,
@@ -553,19 +682,41 @@ object Rpf7Engine {
                         }
                     }
                     is RpfEntry.Resource -> {
-                        val b = readEntryBytes(layer, c, keyStore)
-                        val isPlainRsc = b.size >= 16 && BinaryUtils.i32le(b, 0) == MAGIC_RSC7
-                        val isChanged = layer.modified.containsKey(c)
-                        val sf = if (isChanged && isPlainRsc) BinaryUtils.i32le(b, 8) else c.systemFlags
-                        val gf = if (isChanged && isPlainRsc) BinaryUtils.i32le(b, 12) else c.graphicsFlags
-                        node.children += FlatNode(
-                            kind = 2,
-                            name = c.name,
-                            payloadBytes = b,
-                            fileSize = minOf(0xFFFFFF, b.size),
-                            systemFlags = sf,
-                            graphicsFlags = gf
-                        )
+                        val modifiedBytes = layer.modified[c]
+                        if (modifiedBytes == null) {
+                            val offset = c.offsetBlocks.toLong() * 512L
+                            var sz = c.fileSize
+                            if (sz == 0xFFFFFF) {
+                                val hdr = layer.archive.source.readSlice(offset, 16)
+                                if (hdr.size >= 16) {
+                                    sz = (hdr[7].toInt() and 0xFF) or
+                                        ((hdr[14].toInt() and 0xFF) shl 8) or
+                                        ((hdr[5].toInt() and 0xFF) shl 16) or
+                                        ((hdr[2].toInt() and 0xFF) shl 24)
+                                }
+                            }
+                            node.children += FlatNode(
+                                kind = 2,
+                                name = c.name,
+                                rawKeepSourceOffset = offset,
+                                rawKeepLength = sz,
+                                fileSize = c.fileSize,
+                                systemFlags = c.systemFlags,
+                                graphicsFlags = c.graphicsFlags
+                            )
+                        } else {
+                            val isPlainRsc = modifiedBytes.size >= 16 && BinaryUtils.i32le(modifiedBytes, 0) == MAGIC_RSC7
+                            val sf = if (isPlainRsc) BinaryUtils.i32le(modifiedBytes, 8) else c.systemFlags
+                            val gf = if (isPlainRsc) BinaryUtils.i32le(modifiedBytes, 12) else c.graphicsFlags
+                            node.children += FlatNode(
+                                kind = 2,
+                                name = c.name,
+                                payloadBytes = modifiedBytes,
+                                fileSize = minOf(0xFFFFFF, modifiedBytes.size),
+                                systemFlags = sf,
+                                graphicsFlags = gf
+                            )
+                        }
                     }
                 }
             }
@@ -634,13 +785,19 @@ object Rpf7Engine {
                         node.flags = 1
                     }
                     node.writtenBytes = writeBuf
+                    node.payloadBytes = null
                     cur += writeBuf.size.toLong()
                 }
             } else {
-                val data = node.payloadBytes ?: ByteArray(0)
-                node.fileSize = minOf(0xFFFFFF, data.size)
-                node.writtenBytes = data
-                cur += data.size.toLong()
+                if (node.rawKeepSourceOffset >= 0L) {
+                    cur += node.rawKeepLength.toLong()
+                } else {
+                    val data = node.payloadBytes ?: ByteArray(0)
+                    node.fileSize = minOf(0xFFFFFF, data.size)
+                    node.writtenBytes = data
+                    node.payloadBytes = null
+                    cur += data.size.toLong()
+                }
             }
         }
 
@@ -730,6 +887,7 @@ object Rpf7Engine {
             } else {
                 val wb = node.writtenBytes ?: ByteArray(0)
                 out.write(wb)
+                node.writtenBytes = null
                 writePos += wb.size.toLong()
             }
         }

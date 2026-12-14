@@ -102,7 +102,8 @@ object NgCipher {
     fun getNgKeyIndex(name: String, length: Long, lut: ByteArray): Int {
         val hash = gta5Hash(name, lut).toLong() and 0xFFFFFFFFL
         val unsignedLen = length and 0xFFFFFFFFL
-        return ((hash + unsignedLen + 61L) % 101L).toInt()
+        val sum = (hash + unsignedLen + 61L) and 0xFFFFFFFFL
+        return (sum % 101L).toInt()
     }
 
     fun decryptData(
