@@ -7,10 +7,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Extract project
+        run: unzip -q -o OpenIV-Lite-Android-manager.zip
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
+
       - name: Setup Android SDK & licenses
         run: |
           SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
@@ -25,7 +30,9 @@ jobs:
             yes | "$SDKMANAGER" --sdk_root="$SDK_DIR" --licenses > /dev/null 2>&1 || true
             "$SDKMANAGER" --sdk_root="$SDK_DIR" "platforms;android-36" "build-tools;36.0.0" || true
           fi
+
       - uses: gradle/actions/setup-gradle@v4
+
       - name: Ensure fonts, keystore & gradlew
         run: |
           chmod +x gradlew
@@ -45,8 +52,10 @@ jobs:
               keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
             fi
           fi
+
       - name: Build Debug APK
         run: ./gradlew assembleDebug --no-daemon --console=plain --max-workers=2 -Dorg.gradle.jvmargs="-Xmx2g -XX:MaxMetaspaceSize=768m" -Dkotlin.daemon.jvm.options="-Xmx1536m"
+
       - uses: actions/upload-artifact@v4
         with:
           name: OpenIV-Lite-Android.apk
